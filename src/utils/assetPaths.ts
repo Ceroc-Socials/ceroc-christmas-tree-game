@@ -26,10 +26,7 @@ export function normalizeAssetPath(
   if (
     trimmed === '/ceroc-logo.png' ||
     trimmed === 'ceroc-logo.png' ||
-    trimmed === '/Transparent.png' ||
-    trimmed === 'Transparent.png' ||
-    trimmed === '/ceroc-badge.svg' ||
-    trimmed === 'ceroc-badge.svg'
+    trimmed === './ceroc-logo.png'
   ) {
     return DEFAULT_BADGE_LOGO_URL;
   }

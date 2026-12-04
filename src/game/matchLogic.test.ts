@@ -217,11 +217,11 @@ test('normalizeAssetPath prefixes unprefixed local asset paths and maps bundled 
     '/ceroc-christmas-tree-game/ceroc-logo.png',
   );
   assert.equal(
-    normalizeAssetPath('/Transparent.png'),
+    normalizeAssetPath('ceroc-logo.png'),
     '/ceroc-christmas-tree-game/ceroc-logo.png',
   );
   assert.equal(
-    normalizeAssetPath('/ceroc-badge.svg'),
+    normalizeAssetPath('./ceroc-logo.png'),
     '/ceroc-christmas-tree-game/ceroc-logo.png',
   );
   assert.equal(normalizeAssetPath('data:image/png;base64,abc'), 'data:image/png;base64,abc');
