@@ -6,9 +6,11 @@ import {
   calculateEndOfRoundScore,
   createInitialRoundState,
   evaluateInstantGuess,
+  parseRosterImport,
   placeTeacherOnTree,
   removeTeacherFromTree,
   roundReducer,
+  serializeRosterExport,
   validateRoster,
 } from './matchLogic';
 import { RosterConfig, TeacherEntry, TreeEntry } from './types';
@@ -18,6 +20,12 @@ import {
   shouldOpenHostGateFromUrl,
   verifyHostPasscode,
 } from '../utils/hostGate';
+import {
+  buildEmojiGrid,
+  buildShareSummary,
+  computeNextPersonalBests,
+  EMPTY_PERSONAL_BESTS,
+} from '../utils/shareScore';
 
 const FIXTURE_TREES: TreeEntry[] = [
   { id: 'tree-1', label: 'Tree 1', photoUrl: '/test/tree_1.jpg' },
@@ -29,7 +37,7 @@ const FIXTURE_TREES: TreeEntry[] = [
 ];
 
 const FIXTURE_TEACHERS: TeacherEntry[] = [
-  { id: 'teacher-1', name: 'Sophie Bennett', photoUrl: '/test/t1.jpg', assignedTreeId: 'tree-1' },
+  { id: 'teacher-1', name: 'Sophie Bennett', photoUrl: '/test/t1.jpg', assignedTreeId: 'tree-1', funFact: 'Warm gold baubles' },
   { id: 'teacher-2', name: 'Oliver Hughes', photoUrl: '/test/t2.jpg', assignedTreeId: 'tree-2' },
   { id: 'teacher-3', name: 'Chloe Griffiths', photoUrl: '/test/t3.jpg', assignedTreeId: 'tree-3' },
   { id: 'teacher-4', name: 'Marcus Grant', photoUrl: '/test/t4.jpg', assignedTreeId: 'tree-4' },
@@ -41,6 +49,7 @@ const FIXTURE_ROSTER: RosterConfig = {
   teachers: FIXTURE_TEACHERS,
   trees: FIXTURE_TREES,
   badgeLogoUrl: '/ceroc-christmas-tree-game/ceroc-logo.png',
+  seasonTitle: 'Ceroc Christmas Party 2026',
 };
 
 test('evaluateInstantGuess returns true only for the assigned tree', () => {
@@ -49,7 +58,7 @@ test('evaluateInstantGuess returns true only for the assigned tree', () => {
   assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'missing', 'tree-1'), false);
 });
 
-test('placeTeacherOnTree moves a teacher cleanly without duplicating across trees', () => {
+test('placeTeacherOnTree moves a teacher cleanly and swaps when moving between occupied trees', () => {
   let placements: Record<string, string> = {};
   placements = placeTeacherOnTree(placements, 'teacher-1', 'tree-2');
   assert.deepEqual(placements, { 'tree-2': 'teacher-1' });
@@ -60,8 +69,13 @@ test('placeTeacherOnTree moves a teacher cleanly without duplicating across tree
   placements = placeTeacherOnTree(placements, 'teacher-2', 'tree-3');
   assert.deepEqual(placements, { 'tree-3': 'teacher-2' });
 
+  // Place teacher-1 on tree-1, then drop teacher-1 onto occupied tree-3 -> swaps cleanly
+  placements = placeTeacherOnTree(placements, 'teacher-1', 'tree-1');
+  placements = placeTeacherOnTree(placements, 'teacher-1', 'tree-3');
+  assert.deepEqual(placements, { 'tree-3': 'teacher-1', 'tree-1': 'teacher-2' });
+
   placements = removeTeacherFromTree(placements, 'tree-3');
-  assert.deepEqual(placements, {});
+  assert.deepEqual(placements, { 'tree-1': 'teacher-2' });
 });
 
 test('calculateEndOfRoundScore totals exact matches out of total teachers', () => {
@@ -122,7 +136,7 @@ test('validateRoster supports 1+ pairs and rejects empty or duplicate assignment
   assert.ok(invalid.errors.length > 0);
 });
 
-test('roundReducer prevents double-counting on rapid duplicate taps and resets cleanly across 50 rounds', () => {
+test('roundReducer tracks first-try accuracy, prevents double-counting, and resets cleanly across 50 rounds', () => {
   let state = createInitialRoundState(FIXTURE_ROSTER, 'instant');
 
   // Rapid double-tap on the same correct pair should count as 1 attempt, not 2
@@ -137,9 +151,10 @@ test('roundReducer prevents double-counting on rapid duplicate taps and resets c
     treeId: 'tree-1',
   });
   assert.equal(state.instantAttempts, 1);
+  assert.equal(state.firstTryByTreeId['tree-1'], true);
   assert.equal(Object.keys(state.instantMatches).length, 1);
 
-  // Repeated wrong guesses increment attemptSeq so shake replays cleanly
+  // Wrong guess on tree-3 marks tree-3 as non-first-try when later matched
   state = roundReducer(state, {
     type: 'PAIR_TEACHER_TREE',
     teacherId: 'teacher-2',
@@ -155,6 +170,13 @@ test('roundReducer prevents double-counting on rapid duplicate taps and resets c
   assert.equal(firstSeq, 2);
   assert.equal(secondSeq, 3);
 
+  state = roundReducer(state, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-3',
+    treeId: 'tree-3',
+  });
+  assert.equal(state.firstTryByTreeId['tree-3'], false);
+
   // 50 rapid reset rounds leave zero leaked selections or matches
   for (let i = 0; i < 50; i++) {
     state = roundReducer(state, {
@@ -166,6 +188,7 @@ test('roundReducer prevents double-counting on rapid duplicate taps and resets c
   assert.equal(state.selectedTeacherId, null);
   assert.equal(state.instantAttempts, 0);
   assert.deepEqual(state.instantMatches, {});
+  assert.deepEqual(state.firstTryByTreeId, {});
   assert.deepEqual(state.endPlacements, {});
   assert.equal(state.endScore, null);
 });
@@ -199,6 +222,49 @@ test('roundReducer handles 12 pairs cleanly in end-of-round mode', () => {
   state = roundReducer(state, { type: 'CHECK_SCORE' });
   assert.equal(state.endScore?.score, 12);
   assert.equal(state.endScore?.total, 12);
+});
+
+test('buildEmojiGrid, buildShareSummary, and computeNextPersonalBests produce spoiler-free output', () => {
+  let state = createInitialRoundState(FIXTURE_ROSTER, 'instant');
+  // 1 wrong guess on tree-2, then complete all 6
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-1', treeId: 'tree-2' });
+  for (let i = 1; i <= 6; i++) {
+    state = roundReducer(state, {
+      type: 'PAIR_TEACHER_TREE',
+      teacherId: `teacher-${i}`,
+      treeId: `tree-${i}`,
+    });
+  }
+  const grid = buildEmojiGrid(state);
+  assert.equal(Array.from(grid).length, 6);
+  assert.equal(grid.includes('🟢'), true);
+  assert.equal(grid.includes('🟠'), true);
+
+  const summary = buildShareSummary(state, 'https://example.test/ceroc');
+  assert.equal(summary.score, 5);
+  assert.equal(summary.total, 6);
+  assert.ok(summary.shareText.includes('5/6 First Try!'));
+  assert.ok(summary.shareText.includes('https://example.test/ceroc'));
+  // Ensure spoiler-free: no teacher names inside shareText
+  assert.equal(summary.shareText.includes('Sophie Bennett'), false);
+
+  const bestUpdate = computeNextPersonalBests(EMPTY_PERSONAL_BESTS, state);
+  assert.equal(bestUpdate.isNewBest, true);
+  assert.equal(bestUpdate.next.roundsPlayed, 1);
+  assert.equal(bestUpdate.next.bestScoreLabel, '5/6');
+  assert.equal(bestUpdate.next.bestAccuracyPct, 83);
+});
+
+test('serializeRosterExport and parseRosterImport round-trip cleanly and reject invalid JSON', () => {
+  const exported = serializeRosterExport(FIXTURE_ROSTER);
+  const imported = parseRosterImport(exported);
+  assert.equal(imported.error, undefined);
+  assert.equal(imported.roster?.teachers.length, 6);
+  assert.equal(imported.roster?.teachers[0]?.funFact, 'Warm gold baubles');
+  assert.equal(imported.roster?.seasonTitle, 'Ceroc Christmas Party 2026');
+
+  const badJson = parseRosterImport('{bad json');
+  assert.ok(badJson.error);
 });
 
 test('normalizeAssetPath prefixes unprefixed local asset paths and maps bundled assets', () => {

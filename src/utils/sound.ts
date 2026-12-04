@@ -20,16 +20,44 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
-export function playTone(type: 'match' | 'wrong' | 'win' | 'place'): void {
+export function triggerHaptic(type: 'match' | 'wrong' | 'win' | 'place' | 'none'): void {
+  if (type === 'none' || typeof navigator === 'undefined') return;
+  try {
+    if (typeof navigator.vibrate !== 'function') return;
+    if (type === 'win') {
+      navigator.vibrate([20, 40, 20]);
+    } else if (type === 'match') {
+      navigator.vibrate(15);
+    } else if (type === 'place') {
+      navigator.vibrate(10);
+    } else if (type === 'wrong') {
+      navigator.vibrate([20, 30, 20]);
+    }
+  } catch {
+    // Ignore vibration errors on unsupported browsers
+  }
+}
+
+export function playTone(
+  type: 'match' | 'wrong' | 'win' | 'place' | 'none',
+  enabled: boolean,
+): void {
+  if (!enabled || type === 'none') return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
   try {
     const now = ctx.currentTime;
-    const playNote = (freq: number, start: number, duration: number, gainPeak = 0.08) => {
+    const playNote = (
+      freq: number,
+      start: number,
+      duration: number,
+      gainPeak = 0.07,
+      wave: OscillatorType = 'sine',
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = type === 'wrong' ? 'triangle' : 'sine';
+      osc.type = wave;
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.0001, start);
       gain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.015);
@@ -45,18 +73,23 @@ export function playTone(type: 'match' | 'wrong' | 'win' | 'place'): void {
     };
 
     if (type === 'place') {
-      playNote(523.25, now, 0.09, 0.05);
+      // Soft percussive placement click
+      playNote(440, now, 0.07, 0.045, 'triangle');
+      playNote(660, now + 0.02, 0.06, 0.025, 'sine');
     } else if (type === 'match') {
-      playNote(523.25, now, 0.14, 0.07);
-      playNote(659.25, now + 0.07, 0.2, 0.08);
+      // Warm festive chime
+      playNote(523.25, now, 0.16, 0.065, 'sine');
+      playNote(659.25, now + 0.07, 0.22, 0.075, 'sine');
     } else if (type === 'wrong') {
-      playNote(240, now, 0.12, 0.06);
-      playNote(196, now + 0.09, 0.18, 0.06);
+      playNote(233.08, now, 0.12, 0.055, 'triangle');
+      playNote(185.0, now + 0.09, 0.17, 0.055, 'triangle');
     } else if (type === 'win') {
-      playNote(523.25, now, 0.14, 0.07);
-      playNote(659.25, now + 0.08, 0.14, 0.07);
-      playNote(783.99, now + 0.16, 0.16, 0.08);
-      playNote(1046.5, now + 0.25, 0.34, 0.09);
+      // Synthesised warm festive major-9th chord chime
+      playNote(523.25, now, 0.42, 0.06, 'sine'); // C5
+      playNote(659.25, now + 0.07, 0.4, 0.06, 'sine'); // E5
+      playNote(783.99, now + 0.14, 0.42, 0.065, 'sine'); // G5
+      playNote(987.77, now + 0.21, 0.45, 0.06, 'sine'); // B5
+      playNote(1174.66, now + 0.28, 0.55, 0.07, 'sine'); // D6
     }
   } catch {
     // Ignore audio context errors on restricted environments

@@ -1,6 +1,11 @@
-import { Lock, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { Download, Lock, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
-import { assignTreeWithSwap, validateRoster } from '../game/matchLogic';
+import {
+  assignTreeWithSwap,
+  parseRosterImport,
+  serializeRosterExport,
+  validateRoster,
+} from '../game/matchLogic';
 import {
   BUNDLED_IMAGES_BY_FILENAME,
   createDefaultRoster,
@@ -32,14 +37,18 @@ export function ManageTeachersModal({
   const [teachers, setTeachers] = useState<TeacherEntry[]>([]);
   const [trees, setTrees] = useState<TreeEntry[]>([]);
   const [badgeLogoUrl, setBadgeLogoUrl] = useState(DEFAULT_BADGE_LOGO_URL);
+  const [seasonTitle, setSeasonTitle] = useState('Ceroc Christmas Party Game');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setTeachers(roster.teachers.map((t) => ({ ...t })));
       setTrees(roster.trees.map((tr) => ({ ...tr })));
       setBadgeLogoUrl(roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
+      setSeasonTitle(roster.seasonTitle || 'Ceroc Christmas Party Game');
       setErrorMsg(null);
+      setStatusMsg(null);
       setActiveTab('teachers');
     }
   }, [isOpen, roster]);
@@ -57,7 +66,7 @@ export function ManageTeachersModal({
 
   const handleTeacherField = (
     teacherId: string,
-    field: 'name' | 'photoUrl',
+    field: 'name' | 'photoUrl' | 'funFact',
     value: string,
   ) => {
     setTeachers((prev) =>
@@ -145,6 +154,7 @@ export function ManageTeachersModal({
         name: `Teacher ${teachers.length + 1}`,
         photoUrl: '',
         assignedTreeId: newTreeId,
+        funFact: '',
       },
     ]);
     setErrorMsg(null);
@@ -200,13 +210,80 @@ export function ManageTeachersModal({
     setTeachers(sample.teachers);
     setTrees(sample.trees);
     setBadgeLogoUrl(sample.badgeLogoUrl);
+    setSeasonTitle(sample.seasonTitle || 'Ceroc Christmas Party Game');
     setErrorMsg(null);
+    setStatusMsg('Restored default 6-pair Ceroc Christmas lineup.');
+  };
+
+  const handleExportRosterJson = () => {
+    const cleanedTeachers = teachers.map((t) => ({
+      ...t,
+      name: t.name.trim(),
+      funFact: t.funFact?.trim() || undefined,
+      photoUrl: normalizeAssetPath(t.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
+    }));
+    const cleanedTrees = trees.map((tr) => ({
+      ...tr,
+      label: tr.label.trim() || 'Christmas tree',
+      photoUrl: normalizeAssetPath(tr.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
+    }));
+    const check = validateRoster(cleanedTeachers, cleanedTrees);
+    if (!check.valid) {
+      setErrorMsg(check.errors[0]);
+      return;
+    }
+
+    const payload = serializeRosterExport({
+      teachers: cleanedTeachers,
+      trees: cleanedTrees,
+      badgeLogoUrl:
+        normalizeAssetPath(badgeLogoUrl, BUNDLED_IMAGES_BY_FILENAME) ||
+        DEFAULT_BADGE_LOGO_URL,
+      seasonTitle: seasonTitle.trim() || 'Ceroc Christmas Party Game',
+    });
+
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ceroc-christmas-trees-roster.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setErrorMsg(null);
+    setStatusMsg('Exported roster JSON file for future seasons.');
+  };
+
+  const handleImportRosterJson = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const result = parseRosterImport(text, BUNDLED_IMAGES_BY_FILENAME);
+      if (!result.roster) {
+        setErrorMsg(result.error || 'Could not import that roster file.');
+        return;
+      }
+      setTeachers(result.roster.teachers);
+      setTrees(result.roster.trees);
+      setBadgeLogoUrl(result.roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
+      setSeasonTitle(result.roster.seasonTitle || 'Ceroc Christmas Party Game');
+      setErrorMsg(null);
+      setStatusMsg(
+        `Imported ${result.roster.teachers.length} teacher & tree pairs. Click Save & play to apply.`,
+      );
+    } catch {
+      setErrorMsg('Could not read the selected roster JSON file.');
+    }
   };
 
   const handleSave = () => {
     const cleanedTeachers = teachers.map((t) => ({
       ...t,
       name: t.name.trim(),
+      funFact: t.funFact?.trim() || undefined,
       photoUrl: normalizeAssetPath(t.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
     }));
     const cleanedTrees = trees.map((tr) => ({
@@ -227,6 +304,7 @@ export function ManageTeachersModal({
       badgeLogoUrl:
         normalizeAssetPath(badgeLogoUrl, BUNDLED_IMAGES_BY_FILENAME) ||
         DEFAULT_BADGE_LOGO_URL,
+      seasonTitle: seasonTitle.trim() || 'Ceroc Christmas Party Game',
     });
     onClose();
   };
@@ -317,6 +395,14 @@ export function ManageTeachersModal({
               className="rounded-lg bg-[#D6336C]/20 border border-[#D6336C] px-4 py-3 text-sm font-medium text-white"
             >
               {errorMsg}
+            </div>
+          )}
+          {statusMsg && !errorMsg && (
+            <div
+              role="status"
+              className="rounded-lg bg-[#1F1A15] border border-[#F87B03]/60 px-4 py-3 text-sm font-medium text-[#FFA956]"
+            >
+              {statusMsg}
             </div>
           )}
 
@@ -454,6 +540,25 @@ export function ManageTeachersModal({
                           </div>
                         </div>
 
+                        <div>
+                          <label
+                            htmlFor={`teacher-fact-${teacher.id}`}
+                            className="block text-xs font-semibold text-neutral-300 mb-1"
+                          >
+                            Festive hint / fun fact (unlocked when matched)
+                          </label>
+                          <input
+                            id={`teacher-fact-${teacher.id}`}
+                            type="text"
+                            value={teacher.funFact || ''}
+                            onChange={(e) =>
+                              handleTeacherField(teacher.id, 'funFact', e.target.value)
+                            }
+                            placeholder="Optional ornament clue or festive note..."
+                            className="w-full h-9 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
+                          />
+                        </div>
+
                         {assignedTree && (
                           <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs text-neutral-300">
@@ -512,6 +617,56 @@ export function ManageTeachersModal({
             </>
           ) : (
             <div className="space-y-6">
+              {/* Season & Backup Tools (Host Longevity) */}
+              <div className="rounded-xl bg-[#1A1A20] border border-white/10 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-2xl uppercase text-white">
+                      Season Backup &amp; Event Label
+                    </h3>
+                    <p className="text-xs text-neutral-300 mt-0.5">
+                      Save your lineup as a JSON file to reload in future Christmas seasons.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportRosterJson}
+                      className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#FFA956]" aria-hidden="true" />
+                      Export JSON
+                    </button>
+                    <label className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors whitespace-nowrap">
+                      <Upload className="w-3.5 h-3.5 text-[#FFA956]" aria-hidden="true" />
+                      Import JSON
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleImportRosterJson}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="season-title-input"
+                    className="block text-xs font-semibold text-neutral-300 mb-1"
+                  >
+                    Footer event label
+                  </label>
+                  <input
+                    id="season-title-input"
+                    type="text"
+                    value={seasonTitle}
+                    onChange={(e) => setSeasonTitle(e.target.value)}
+                    placeholder="e.g. Ceroc Christmas Party 2026"
+                    className="w-full h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#F87B03]"
+                  />
+                </div>
+              </div>
+
               {/* Header Ceroc Logo Section */}
               <div className="rounded-xl bg-[#1A1A20] border border-white/10 p-4 space-y-3">
                 <h3 className="font-display text-2xl uppercase text-white">

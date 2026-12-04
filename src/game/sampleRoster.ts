@@ -69,36 +69,42 @@ export const SAMPLE_TEACHERS: TeacherEntry[] = [
     name: 'Sophie Bennett',
     photoUrl: teacher1Img,
     assignedTreeId: 'tree-1',
+    funFact: 'Warm gold baubles & fairy lights — Sophie decorates hers right after her Tuesday class.',
   },
   {
     id: 'teacher-2',
     name: 'Oliver Hughes',
     photoUrl: teacher2Img,
     assignedTreeId: 'tree-2',
+    funFact: 'Cool silver stars & midnight-blue glow — inspired by Oliver’s late-night chill-out sets.',
   },
   {
     id: 'teacher-3',
     name: 'Chloe Griffiths',
     photoUrl: teacher3Img,
     assignedTreeId: 'tree-3',
+    funFact: 'Frosted snow branches with Ceroc orange baubles — Chloe picked every ornament to match the brand.',
   },
   {
     id: 'teacher-4',
     name: 'Marcus Grant',
     photoUrl: teacher4Img,
     assignedTreeId: 'tree-4',
+    funFact: 'Classic crimson ribbons & tartan — Marcus goes traditional with a big red bow on top.',
   },
   {
     id: 'teacher-5',
     name: 'Priya Patel',
     photoUrl: teacher5Img,
     assignedTreeId: 'tree-5',
+    funFact: 'Ceroc pink & magenta glass spheres — Priya’s signature sparkle at every winter freestyle.',
   },
   {
     id: 'teacher-6',
     name: 'Callum Reid',
     photoUrl: teacher6Img,
     assignedTreeId: 'tree-6',
+    funFact: 'Dried orange slices, cinnamon & rustic wicker — Callum keeps his cottage tree cosy.',
   },
 ];
 
@@ -107,5 +113,6 @@ export function createDefaultRoster(): RosterConfig {
     teachers: SAMPLE_TEACHERS.map((t) => ({ ...t })),
     trees: SAMPLE_TREES.map((tree) => ({ ...tree })),
     badgeLogoUrl: DEFAULT_BADGE_LOGO_URL,
+    seasonTitle: 'Ceroc Christmas Party Game',
   };
 }

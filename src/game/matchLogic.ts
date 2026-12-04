@@ -1,3 +1,4 @@
+import { DEFAULT_BADGE_LOGO_URL, normalizeAssetPath } from '../utils/assetPaths';
 import {
   EndOfRoundScore,
   GameMode,
@@ -52,20 +53,44 @@ export function evaluateInstantGuess(
 
 /**
  * Places a teacher onto a tree in end-of-round mode.
- * Ensures each teacher can only be placed on one tree at a time.
+ * Ensures each teacher can only be placed on one tree at a time,
+ * and swaps teachers cleanly if a placed teacher is moved onto an occupied tree.
  */
 export function placeTeacherOnTree(
   placements: Record<string, string>,
   teacherId: string,
   treeId: string,
 ): Record<string, string> {
+  let previousTreeOfTeacher: string | undefined;
+  for (const [existingTreeId, existingTeacherId] of Object.entries(placements)) {
+    if (existingTeacherId === teacherId) {
+      previousTreeOfTeacher = existingTreeId;
+      break;
+    }
+  }
+
+  const displacedTeacherId = placements[treeId];
   const next: Record<string, string> = {};
+
   for (const [existingTreeId, existingTeacherId] of Object.entries(placements)) {
     if (existingTeacherId !== teacherId && existingTreeId !== treeId) {
       next[existingTreeId] = existingTeacherId;
     }
   }
+
   next[treeId] = teacherId;
+
+  // Two-way swap: if the incoming teacher came from another tree and target was occupied,
+  // place the displaced teacher onto the incoming teacher's previous tree.
+  if (
+    previousTreeOfTeacher &&
+    previousTreeOfTeacher !== treeId &&
+    displacedTeacherId &&
+    displacedTeacherId !== teacherId
+  ) {
+    next[previousTreeOfTeacher] = displacedTeacherId;
+  }
+
   return next;
 }
 
@@ -164,6 +189,91 @@ export function validateRoster(
   return { valid: errors.length === 0, errors };
 }
 
+export function serializeRosterExport(roster: RosterConfig): string {
+  return JSON.stringify(
+    {
+      version: 1,
+      seasonTitle: roster.seasonTitle?.trim() || 'Ceroc Christmas Party Game',
+      badgeLogoUrl: roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL,
+      teachers: roster.teachers,
+      trees: roster.trees,
+    },
+    null,
+    2,
+  );
+}
+
+export function parseRosterImport(
+  rawJson: string,
+  bundledImagesByFilename?: Record<string, string>,
+): { roster?: RosterConfig; error?: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { error: 'That file is not valid JSON. Choose a Ceroc roster .json file.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return { error: 'Invalid roster format.' };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.teachers) || !Array.isArray(obj.trees)) {
+    return { error: 'Roster file must contain teachers and trees arrays.' };
+  }
+
+  const trees: TreeEntry[] = obj.trees
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `tree-${idx + 1}`,
+      label:
+        typeof item.label === 'string' && item.label.trim()
+          ? item.label.trim()
+          : `Tree ${idx + 1}`,
+      photoUrl:
+        typeof item.photoUrl === 'string'
+          ? normalizeAssetPath(item.photoUrl, bundledImagesByFilename)
+          : '',
+    }));
+
+  const teachers: TeacherEntry[] = obj.teachers
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      id:
+        typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `teacher-${idx + 1}`,
+      name: typeof item.name === 'string' ? item.name.trim() : '',
+      photoUrl:
+        typeof item.photoUrl === 'string'
+          ? normalizeAssetPath(item.photoUrl, bundledImagesByFilename)
+          : '',
+      assignedTreeId:
+        typeof item.assignedTreeId === 'string' ? item.assignedTreeId.trim() : '',
+      funFact: typeof item.funFact === 'string' ? item.funFact.trim() : undefined,
+    }));
+
+  const check = validateRoster(teachers, trees);
+  if (!check.valid) {
+    return { error: check.errors[0] };
+  }
+
+  const rawBadge = typeof obj.badgeLogoUrl === 'string' ? obj.badgeLogoUrl : '';
+  const seasonTitle =
+    typeof obj.seasonTitle === 'string' && obj.seasonTitle.trim()
+      ? obj.seasonTitle.trim()
+      : undefined;
+
+  return {
+    roster: {
+      teachers,
+      trees,
+      badgeLogoUrl:
+        normalizeAssetPath(rawBadge, bundledImagesByFilename) || DEFAULT_BADGE_LOGO_URL,
+      seasonTitle,
+    },
+  };
+}
+
 export type RoundAction =
   | { type: 'RESET_ROUND'; roster: RosterConfig; mode?: GameMode; rng?: () => number }
   | { type: 'SELECT_TEACHER'; teacherId: string | null }
@@ -191,6 +301,8 @@ export function createInitialRoundState(
     shuffledTrees,
     selectedTeacherId: null,
     instantMatches: {},
+    wrongAttemptTreeIds: {},
+    firstTryByTreeId: {},
     wrongFeedbackByTree: {},
     instantAttempts: 0,
     endPlacements: {},
@@ -257,12 +369,18 @@ export function roundReducer(state: RoundState, action: RoundAction): RoundState
           };
           const nextWrong = { ...state.wrongFeedbackByTree };
           delete nextWrong[action.treeId];
+          const wasFirstTry = !state.wrongAttemptTreeIds[action.treeId];
+          const nextFirstTry = {
+            ...state.firstTryByTreeId,
+            [action.treeId]: wasFirstTry,
+          };
           const isComplete =
             Object.keys(nextMatches).length === state.shuffledTeachers.length;
 
           return {
             ...state,
             instantMatches: nextMatches,
+            firstTryByTreeId: nextFirstTry,
             wrongFeedbackByTree: nextWrong,
             instantAttempts: nextAttempts,
             selectedTeacherId: null,
@@ -274,6 +392,10 @@ export function roundReducer(state: RoundState, action: RoundAction): RoundState
           ...state,
           instantAttempts: nextAttempts,
           selectedTeacherId: null,
+          wrongAttemptTreeIds: {
+            ...state.wrongAttemptTreeIds,
+            [action.treeId]: true,
+          },
           wrongFeedbackByTree: {
             ...state.wrongFeedbackByTree,
             [action.treeId]: {

@@ -1,15 +1,40 @@
-import { RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useReducer, useState, type DragEvent } from 'react';
-import { HostPasscodeModal } from './components/HostPasscodeModal';
-import { ManageTeachersModal } from './components/ManageTeachersModal';
+import { RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type DragEvent,
+} from 'react';
 import { ResilientImage } from './components/ResilientImage';
+import { ResultsModal } from './components/ResultsModal';
 import { TeacherCard } from './components/TeacherCard';
 import { TreeCard } from './components/TreeCard';
+import { TreeLightboxModal } from './components/TreeLightboxModal';
+
+const HostPasscodeModal = lazy(() =>
+  import('./components/HostPasscodeModal').then((m) => ({
+    default: m.HostPasscodeModal,
+  })),
+);
+const ManageTeachersModal = lazy(() =>
+  import('./components/ManageTeachersModal').then((m) => ({
+    default: m.ManageTeachersModal,
+  })),
+);
 import { createInitialRoundState, roundReducer } from './game/matchLogic';
 import { createDefaultRoster, DEFAULT_BADGE_LOGO_URL } from './game/sampleRoster';
-import { GameMode, RosterConfig, TeacherEntry } from './game/types';
+import { GameMode, PersonalBests, RosterConfig, TeacherEntry } from './game/types';
 import { shouldOpenHostGateFromUrl } from './utils/hostGate';
-import { playTone } from './utils/sound';
+import {
+  computeNextPersonalBests,
+  loadPersonalBests,
+  savePersonalBests,
+} from './utils/shareScore';
+import { playTone, triggerHaptic } from './utils/sound';
 
 export default function App() {
   // All roster edits remain strictly ephemeral in client-side state for this
@@ -22,6 +47,24 @@ export default function App() {
   const [draggedTeacherId, setDraggedTeacherId] = useState<string | null>(null);
   const [dragOverTreeId, setDragOverTreeId] = useState<string | null>(null);
 
+  // Muted-by-default Web Audio chime toggle
+  const [isSoundEnabled, setIsSoundEnabled] = useState(false);
+
+  // Tree photo lightbox
+  const [inspectedTreeId, setInspectedTreeId] = useState<string | null>(null);
+  const lightboxOpenerRef = useRef<HTMLButtonElement | null>(null);
+
+  // Progressive stagger reveal for "Reveal at the end" mode (300ms per card)
+  const [revealedCount, setRevealedCount] = useState(0);
+
+  // Results & Share Modal + Local Device Personal Bests
+  const [isResultsOpen, setIsResultsOpen] = useState(false);
+  const [personalBests, setPersonalBests] = useState<PersonalBests>(() =>
+    loadPersonalBests(),
+  );
+  const [isNewBest, setIsNewBest] = useState(false);
+  const scoredRoundRef = useRef(false);
+
   // Discreet host gate state (UI convenience only; never persisted)
   const [isHostUnlocked, setIsHostUnlocked] = useState(false);
   const [isPasscodeOpen, setIsPasscodeOpen] = useState(() =>
@@ -32,21 +75,111 @@ export default function App() {
   const [isManageOpen, setIsManageOpen] = useState(false);
 
   const totalPairs = round.shuffledTeachers.length;
+  const totalTrees = round.shuffledTrees.length;
   const instantMatchedCount = Object.keys(round.instantMatches).length;
   const isInstantComplete = totalPairs > 0 && instantMatchedCount === totalPairs;
   const endPlacedCount = Object.keys(round.endPlacements).length;
-  const isEndComplete = Boolean(round.endScore);
+  const isEndChecked = Boolean(round.endScore);
+  const isEndRevealFinished = isEndChecked && revealedCount >= totalTrees;
 
   useEffect(() => {
-    const complete = round.mode === 'instant' ? isInstantComplete : isEndComplete;
+    const complete = round.mode === 'instant' ? isInstantComplete : isEndRevealFinished;
     document.body.dataset.state = complete ? 'gameover' : 'playing';
-  }, [round.mode, isInstantComplete, isEndComplete]);
+  }, [round.mode, isInstantComplete, isEndRevealFinished]);
 
+  // Tactile haptics + gated Web Audio chime feedback on gameplay actions
   useEffect(() => {
     if (round.lastOutcome !== 'none') {
-      playTone(round.lastOutcome);
+      triggerHaptic(round.lastOutcome);
+      playTone(round.lastOutcome, isSoundEnabled);
     }
-  }, [round.lastOutcome, round.instantAttempts, round.endPlacements, round.endScore]);
+  }, [
+    round.lastOutcome,
+    round.instantAttempts,
+    round.endPlacements,
+    round.endScore,
+    isSoundEnabled,
+  ]);
+
+  // Staggered 300ms X-Factor payoff reveal for "Reveal at the end" mode
+  useEffect(() => {
+    if (round.mode !== 'end-of-round' || !round.endScore) {
+      setRevealedCount(0);
+      return;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion || totalTrees === 0) {
+      setRevealedCount(totalTrees);
+      return;
+    }
+
+    setRevealedCount(0);
+    let current = 0;
+    const intervalId = window.setInterval(() => {
+      current += 1;
+      setRevealedCount(current);
+      if (current >= totalTrees) {
+        window.clearInterval(intervalId);
+      }
+    }, 300);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [round.mode, round.endScore, totalTrees]);
+
+  // Record personal bests & open ResultsModal once completion/reveal settles
+  useEffect(() => {
+    const completed = round.mode === 'instant' ? isInstantComplete : isEndRevealFinished;
+    if (!completed) {
+      scoredRoundRef.current = false;
+      return;
+    }
+    if (scoredRoundRef.current) return;
+    scoredRoundRef.current = true;
+
+    setPersonalBests((prev) => {
+      const { next, isNewBest: beaten } = computeNextPersonalBests(prev, round);
+      savePersonalBests(next);
+      setIsNewBest(beaten);
+      return next;
+    });
+
+    const delayMs = round.mode === 'instant' ? 320 : 380;
+    const timerId = window.setTimeout(() => {
+      if (round.mode === 'end-of-round') {
+        triggerHaptic('win');
+        playTone('win', isSoundEnabled);
+      }
+      setIsResultsOpen(true);
+    }, delayMs);
+
+    return () => window.clearTimeout(timerId);
+  }, [
+    round,
+    isInstantComplete,
+    isEndRevealFinished,
+    isSoundEnabled,
+  ]);
+
+  // Escape clears active teacher selection when no overlay dialog is open
+  useEffect(() => {
+    const anyOverlayOpen =
+      Boolean(inspectedTreeId) || isResultsOpen || isPasscodeOpen || isManageOpen;
+    if (anyOverlayOpen || !round.selectedTeacherId) return;
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        dispatch({ type: 'SELECT_TEACHER', teacherId: null });
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [inspectedTreeId, isResultsOpen, isPasscodeOpen, isManageOpen, round.selectedTeacherId]);
 
   const matchedTeacherIds = useMemo(
     () => new Set(Object.values(round.instantMatches)),
@@ -72,6 +205,14 @@ export default function App() {
     return map;
   }, [round.shuffledTeachers]);
 
+  const correctTeacherByTreeId = useMemo(() => {
+    const map: Record<string, TeacherEntry> = {};
+    for (const t of round.shuffledTeachers) {
+      map[t.assignedTreeId] = t;
+    }
+    return map;
+  }, [round.shuffledTeachers]);
+
   const selectedTeacher = round.selectedTeacherId
     ? teachersById[round.selectedTeacherId]
     : undefined;
@@ -79,6 +220,10 @@ export default function App() {
   const startNewRound = (nextRoster: RosterConfig = roster, nextMode?: GameMode) => {
     setDraggedTeacherId(null);
     setDragOverTreeId(null);
+    setRevealedCount(0);
+    setIsResultsOpen(false);
+    setIsNewBest(false);
+    scoredRoundRef.current = false;
     dispatch({ type: 'RESET_ROUND', roster: nextRoster, mode: nextMode });
   };
 
@@ -105,7 +250,19 @@ export default function App() {
     }
   };
 
-  const handleDragStart = (e: DragEvent<HTMLButtonElement>, teacherId: string) => {
+  const handleInspectTree = (treeId: string, opener: HTMLButtonElement) => {
+    lightboxOpenerRef.current = opener;
+    setInspectedTreeId(treeId);
+  };
+
+  const handleCloseLightbox = () => {
+    setInspectedTreeId(null);
+    window.requestAnimationFrame(() => {
+      lightboxOpenerRef.current?.focus();
+    });
+  };
+
+  const handleDragStart = (e: DragEvent<HTMLElement>, teacherId: string) => {
     e.dataTransfer.setData('text/plain', teacherId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedTeacherId(teacherId);
@@ -171,8 +328,39 @@ export default function App() {
     round.mode === 'instant'
       ? `${instantMatchedCount} / ${totalPairs} Matched`
       : round.endScore
-        ? `Score: ${round.endScore.score} / ${round.endScore.total}`
+        ? isEndRevealFinished
+          ? `Score: ${round.endScore.score} / ${round.endScore.total}`
+          : `Revealing ${revealedCount} / ${totalTrees}...`
         : `${endPlacedCount} / ${totalPairs} Placed`;
+
+  const liveAnnouncement = useMemo(() => {
+    if (round.lastOutcome === 'win') {
+      return round.mode === 'instant'
+        ? `All ${totalPairs} teachers matched to their Christmas trees.`
+        : `Round finished. You scored ${round.endScore?.score ?? 0} out of ${totalPairs}.`;
+    }
+    if (round.lastOutcome === 'match') {
+      return `Match confirmed. ${instantMatchedCount} of ${totalPairs} matched.`;
+    }
+    if (round.lastOutcome === 'wrong') {
+      return 'Not a match. Try pairing another tree.';
+    }
+    if (round.lastOutcome === 'place') {
+      return `Teacher placed. ${endPlacedCount} of ${totalPairs} placed.`;
+    }
+    if (selectedTeacher) {
+      return `Selected ${selectedTeacher.name}. Choose a Christmas tree to pair.`;
+    }
+    return '';
+  }, [
+    round.lastOutcome,
+    round.mode,
+    round.endScore,
+    totalPairs,
+    instantMatchedCount,
+    endPlacedCount,
+    selectedTeacher,
+  ]);
 
   const teacherGridCols =
     totalPairs <= 2 ? 'grid-cols-2 max-w-md' : 'grid-cols-3 lg:grid-cols-3';
@@ -186,7 +374,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
-      {/* Clean Player Header */}
+      {/* Screen-reader live match feedback */}
+      <div aria-live="polite" className="sr-only">
+        {liveAnnouncement}
+      </div>
+
+      {/* Clean Single-Row Player Header */}
       <header className="border-b border-white/10 bg-[#0B0B0D]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
@@ -207,12 +400,34 @@ export default function App() {
                 Match The Teacher To Their Christmas Tree
               </h1>
               <p className="text-xs sm:text-sm text-neutral-300 mt-1">
-                Drag a teacher portrait onto a tree, or tap a teacher then tap their Christmas tree.
+                Tap a teacher then tap their Christmas tree, or drag portraits on desktop.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsSoundEnabled((prev) => !prev)}
+              aria-pressed={isSoundEnabled}
+              aria-label={isSoundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              data-testid="sound-toggle"
+              className={`min-w-[44px] min-h-[44px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                isSoundEnabled
+                  ? 'bg-[#1F1A15] border-[#F87B03] text-[#FFA956]'
+                  : 'bg-[#16161B] border-white/15 text-neutral-300 hover:text-white hover:border-white/30'
+              }`}
+            >
+              {isSoundEnabled ? (
+                <Volume2 className="w-4 h-4 text-[#F87B03]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {isSoundEnabled ? 'Sound on' : 'Muted'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => startNewRound(roster)}
@@ -226,7 +441,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-20 sm:pb-8 space-y-5">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-8 space-y-5">
         {/* Mode & Progress Toolbar */}
         <section
           aria-label="Game controls"
@@ -255,7 +470,7 @@ export default function App() {
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              End-of-round score
+              Reveal at the end
             </button>
           </div>
 
@@ -287,63 +502,54 @@ export default function App() {
                     : 'bg-[#1D1D24] text-neutral-400 cursor-not-allowed'
                 }`}
               >
-                Check score
+                Reveal matches
               </button>
             )}
           </div>
         </section>
 
-        {/* Round Completion / Score Summary */}
-        {round.mode === 'instant' && isInstantComplete && (
+        {/* Inline Summary Banner (when round is complete and ResultsModal was dismissed to inspect board) */}
+        {((round.mode === 'instant' && isInstantComplete) ||
+          (round.mode === 'end-of-round' && isEndRevealFinished && round.endScore)) && (
           <section
             aria-live="polite"
             data-testid="round-summary"
             className="rounded-xl bg-[#16161B] border border-[#F87B03]/50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
             <div>
-              <h2 className="font-display text-3xl uppercase leading-none text-[#FFA956]">
-                All {totalPairs} Matched
+              <h2 className="font-display text-3xl uppercase leading-none text-[#FFA956] tabular-nums">
+                {round.mode === 'instant'
+                  ? `All ${totalPairs} Matched`
+                  : `You Scored ${round.endScore?.score ?? 0} / ${totalPairs}`}
               </h2>
               <p className="text-sm text-neutral-200 mt-1 tabular-nums">
-                Completed in {round.instantAttempts}{' '}
-                {round.instantAttempts === 1 ? 'guess' : 'guesses'}.
+                {round.mode === 'instant'
+                  ? `Completed in ${round.instantAttempts} ${
+                      round.instantAttempts === 1 ? 'guess' : 'guesses'
+                    }.`
+                  : round.endScore?.score === totalPairs
+                    ? 'Full house — every teacher matched to their tree.'
+                    : 'Every tree’s true teacher and festive clue is unlocked below.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => startNewRound(roster)}
-              data-start="true"
-              className="px-5 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-sm font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-            >
-              Play again
-            </button>
-          </section>
-        )}
-
-        {round.mode === 'end-of-round' && round.endScore && (
-          <section
-            aria-live="polite"
-            data-testid="round-summary"
-            className="rounded-xl bg-[#16161B] border border-[#D6336C]/60 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-          >
-            <div>
-              <h2 className="font-display text-3xl uppercase leading-none text-white tabular-nums">
-                You Scored {round.endScore.score} / {round.endScore.total}
-              </h2>
-              <p className="text-sm text-neutral-200 mt-1">
-                {round.endScore.score === round.endScore.total
-                  ? 'Full house — every teacher matched to their tree.'
-                  : 'Check the cards below to see which pairs were right.'}
-              </p>
+            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsResultsOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+                Share score
+              </button>
+              <button
+                type="button"
+                onClick={() => startNewRound(roster)}
+                data-start="true"
+                className="px-5 py-2.5 min-h-[44px] rounded-lg bg-white hover:bg-[#FFA956] text-black text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Play again
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => startNewRound(roster)}
-              data-start="true"
-              className="px-5 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-sm font-bold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-            >
-              Play again
-            </button>
           </section>
         )}
 
@@ -364,13 +570,13 @@ export default function App() {
               <div className="flex items-baseline justify-between gap-2">
                 <h2
                   id="teachers-heading"
-                  className="font-display text-2xl sm:text-3xl uppercase text-white"
+                  className="font-display text-2xl sm:text-3xl uppercase text-white whitespace-nowrap shrink-0"
                 >
                   Teachers
                 </h2>
-                <span className="text-xs text-neutral-400">
+                <span className="text-xs text-neutral-400 text-right truncate">
                   {selectedTeacher
-                    ? `Selected: ${selectedTeacher.name}`
+                    ? `Placing: ${selectedTeacher.name}`
                     : 'Tap or drag a portrait'}
                 </span>
               </div>
@@ -402,21 +608,21 @@ export default function App() {
               <div className="flex items-baseline justify-between gap-2">
                 <h2
                   id="trees-heading"
-                  className="font-display text-2xl sm:text-3xl uppercase text-white"
+                  className="font-display text-2xl sm:text-3xl uppercase text-white whitespace-nowrap shrink-0"
                 >
                   Christmas Trees
                 </h2>
-                <span className="text-xs text-neutral-400">
+                <span className="text-xs text-neutral-400 text-right truncate">
                   {round.mode === 'end-of-round' &&
                   !round.endScore &&
                   endPlacedCount < totalPairs
-                    ? `Place all ${totalPairs} to check your score`
-                    : 'Drop or tap here to pair'}
+                    ? `Place all ${totalPairs} · Tap zoom to inspect`
+                    : 'Tap zoom to inspect ornaments'}
                 </span>
               </div>
 
               <div className={`grid gap-3.5 sm:gap-4 ${treeGridCols}`}>
-                {round.shuffledTrees.map((tree) => {
+                {round.shuffledTrees.map((tree, idx) => {
                   const matchedTeacherId = round.instantMatches[tree.id];
                   const placedTeacherId = round.endPlacements[tree.id];
                   return (
@@ -432,14 +638,19 @@ export default function App() {
                       placedTeacher={
                         placedTeacherId ? teachersById[placedTeacherId] : undefined
                       }
+                      correctTeacher={correctTeacherByTreeId[tree.id]}
                       wrongFeedback={round.wrongFeedbackByTree[tree.id]}
                       endOfRoundCorrect={round.endScore?.resultsByTreeId[tree.id]}
-                      isChecked={Boolean(round.endScore)}
+                      isChecked={isEndChecked}
+                      isRevealed={isEndChecked && idx < revealedCount}
                       onSelectTree={handleSelectTree}
+                      onInspectTree={handleInspectTree}
                       onRetryWrong={(id) => dispatch({ type: 'RETRY_WRONG', treeId: id })}
                       onRemovePlaced={(id) =>
                         dispatch({ type: 'REMOVE_PLACED', treeId: id })
                       }
+                      onDragStartPlaced={handleDragStart}
+                      onDragEndPlaced={handleDragEnd}
                       onDragOver={handleDragOverTree}
                       onDragLeave={handleDragLeaveTree}
                       onDrop={handleDropOnTree}
@@ -455,7 +666,7 @@ export default function App() {
       {/* Discreet Footer Host Access */}
       <footer className="border-t border-white/5 bg-[#0B0B0D]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 text-xs text-neutral-500">
-          <span>Ceroc Christmas Party Game</span>
+          <span>{roster.seasonTitle || 'Ceroc Christmas Party Game'}</span>
           <button
             type="button"
             onClick={handleOpenHostControls}
@@ -466,37 +677,62 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Mobile Tap-to-Match Selection Prompt */}
+      {/* Mobile One-Thumb Sticky Placing Prompt (compact, <= 15% viewport cap) */}
       {selectedTeacher && (
-        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#16161B] border-t border-[#D6336C] px-4 py-2.5 flex items-center justify-between gap-3">
-          <p className="text-xs font-semibold text-white truncate">
-            Selected: <span className="text-[#FFA956]">{selectedTeacher.name}</span> — tap a tree
+        <div
+          data-testid="mobile-placing-bar"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#16161B]/95 backdrop-blur-sm border-t-2 border-[#F87B03] px-4 py-2.5 flex items-center justify-between gap-3"
+        >
+          <p className="text-xs leading-snug font-semibold text-white">
+            Placing: <span className="text-[#FFA956]">{selectedTeacher.name}</span> — tap a tree or tap again to cancel
           </p>
           <button
             type="button"
             onClick={() => dispatch({ type: 'SELECT_TEACHER', teacherId: null })}
-            className="px-3 py-1.5 min-h-[36px] rounded-md bg-white/10 text-xs font-semibold text-white shrink-0 cursor-pointer"
+            className="px-3.5 py-2 min-h-[40px] rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white shrink-0 cursor-pointer"
           >
-            Clear
+            Cancel
           </button>
         </div>
       )}
 
-      {/* Discreet Host Passcode Modal */}
-      <HostPasscodeModal
-        isOpen={isPasscodeOpen}
-        onClose={() => setIsPasscodeOpen(false)}
-        onUnlock={handlePasscodeUnlock}
+      {/* Full-Screen Tree Ornament Lightbox */}
+      <TreeLightboxModal
+        trees={round.shuffledTrees}
+        activeTreeId={inspectedTreeId}
+        onSelectTreeId={setInspectedTreeId}
+        onClose={handleCloseLightbox}
       />
 
-      {/* Staff / Host Manage Teachers Modal */}
-      <ManageTeachersModal
-        isOpen={isManageOpen}
-        roster={roster}
-        onClose={() => setIsManageOpen(false)}
-        onSave={handleSaveRoster}
-        onLockHost={handleLockHost}
+      {/* End-of-Round / Victory Share & Personal Bests Modal */}
+      <ResultsModal
+        isOpen={isResultsOpen}
+        round={round}
+        personalBests={personalBests}
+        isNewBest={isNewBest}
+        onClose={() => setIsResultsOpen(false)}
+        onPlayAgain={() => startNewRound(roster)}
       />
+
+      {/* Lazy-Loaded Host Gate & Management Modals */}
+      <Suspense fallback={null}>
+        {isPasscodeOpen && (
+          <HostPasscodeModal
+            isOpen={isPasscodeOpen}
+            onClose={() => setIsPasscodeOpen(false)}
+            onUnlock={handlePasscodeUnlock}
+          />
+        )}
+        {isManageOpen && (
+          <ManageTeachersModal
+            isOpen={isManageOpen}
+            roster={roster}
+            onClose={() => setIsManageOpen(false)}
+            onSave={handleSaveRoster}
+            onLockHost={handleLockHost}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

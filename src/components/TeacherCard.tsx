@@ -24,10 +24,10 @@ export function TeacherCard({
 }: TeacherCardProps) {
   const statusText = isMatched
     ? 'Matched'
-    : placedTreeLabel
-      ? `On ${placedTreeLabel}`
-      : isSelected
-        ? 'Selected'
+    : isSelected
+      ? 'Selected'
+      : placedTreeLabel
+        ? `On ${placedTreeLabel}`
         : null;
 
   return (
@@ -42,16 +42,18 @@ export function TeacherCard({
       aria-label={
         isMatched
           ? `${teacher.name}, matched`
-          : placedTreeLabel
-            ? `${teacher.name}, placed on ${placedTreeLabel}. Select to move`
-            : `Select ${teacher.name} to match with a Christmas tree`
+          : isSelected
+            ? `${teacher.name}, currently selected. Tap a tree to place, or tap again to cancel`
+            : placedTreeLabel
+              ? `${teacher.name}, currently placed on ${placedTreeLabel}. Tap to move or swap`
+              : `Select ${teacher.name} to match with a Christmas tree`
       }
       data-testid={`teacher-card-${teacher.id}`}
       className={`group relative flex flex-col text-left rounded-xl overflow-hidden transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87B03] ${
         isMatched
           ? 'bg-[#141418] opacity-55 cursor-default'
           : isSelected
-            ? 'bg-[#1D1D24] ring-2 ring-[#D6336C] -translate-y-0.5 cursor-pointer'
+            ? 'bg-[#211A14] ring-2 ring-[#F87B03] -translate-y-0.5 cursor-pointer'
             : 'bg-[#16161B] hover:bg-[#1E1E25] hover:-translate-y-0.5 cursor-grab active:cursor-grabbing'
       }`}
     >
@@ -74,7 +76,7 @@ export function TeacherCard({
         )}
       </div>
 
-      <div className="px-2 sm:px-3 py-2 flex flex-col gap-0.5 min-h-[46px] sm:min-h-[50px] justify-center">
+      <div className="px-2 sm:px-3 py-2 flex flex-col gap-0.5 min-h-[48px] sm:min-h-[52px] justify-center">
         <span className="font-display text-[17px] sm:text-[20px] xl:text-[21px] leading-[1.05] tracking-[0.02em] uppercase text-white truncate">
           {teacher.name}
         </span>
@@ -82,7 +84,7 @@ export function TeacherCard({
           <span
             className={`text-[11px] font-semibold tracking-wide truncate ${
               isSelected
-                ? 'text-[#D6336C]'
+                ? 'text-[#FFA956]'
                 : isMatched
                   ? 'text-[#FFA956]'
                   : 'text-neutral-300'
