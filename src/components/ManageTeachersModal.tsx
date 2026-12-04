@@ -512,17 +512,19 @@ export function ManageTeachersModal({
             </>
           ) : (
             <div className="space-y-6">
-              {/* Circular Ceroc Badge Logo Section */}
+              {/* Header Ceroc Logo Section */}
               <div className="rounded-xl bg-[#1A1A20] border border-white/10 p-4 space-y-3">
                 <h3 className="font-display text-2xl uppercase text-white">
-                  Header Ceroc Badge Logo
+                  Header Ceroc Logo
                 </h3>
                 <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                  <div className="w-16 h-16 rounded-full overflow-hidden bg-black shrink-0 flex items-center justify-center">
+                  <div className="w-16 h-16 rounded-xl bg-[#0B0B0D] border border-white/10 p-1.5 shrink-0 flex items-center justify-center">
                     <ResilientImage
                       src={badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
-                      alt="Ceroc badge preview"
+                      alt="Ceroc logo preview"
                       fallbackLabel="Ceroc"
+                      width={625}
+                      height={696}
                       className="w-full h-full object-contain"
                     />
                   </div>

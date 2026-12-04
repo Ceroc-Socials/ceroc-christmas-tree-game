@@ -40,7 +40,7 @@ const FIXTURE_TEACHERS: TeacherEntry[] = [
 const FIXTURE_ROSTER: RosterConfig = {
   teachers: FIXTURE_TEACHERS,
   trees: FIXTURE_TREES,
-  badgeLogoUrl: '/ceroc-christmas-tree-game/ceroc-badge.svg',
+  badgeLogoUrl: '/ceroc-christmas-tree-game/ceroc-logo.png',
 };
 
 test('evaluateInstantGuess returns true only for the assigned tree', () => {
@@ -213,8 +213,16 @@ test('normalizeAssetPath prefixes unprefixed local asset paths and maps bundled 
     '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
   );
   assert.equal(
+    normalizeAssetPath('/ceroc-logo.png'),
+    '/ceroc-christmas-tree-game/ceroc-logo.png',
+  );
+  assert.equal(
+    normalizeAssetPath('/Transparent.png'),
+    '/ceroc-christmas-tree-game/ceroc-logo.png',
+  );
+  assert.equal(
     normalizeAssetPath('/ceroc-badge.svg'),
-    '/ceroc-christmas-tree-game/ceroc-badge.svg',
+    '/ceroc-christmas-tree-game/ceroc-logo.png',
   );
   assert.equal(normalizeAssetPath('data:image/png;base64,abc'), 'data:image/png;base64,abc');
 });

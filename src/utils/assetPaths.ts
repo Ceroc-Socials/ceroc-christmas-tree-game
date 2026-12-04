@@ -12,7 +12,7 @@ export function getBaseUrl(): string {
   return rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 }
 
-export const DEFAULT_BADGE_LOGO_URL = `${getBaseUrl()}ceroc-badge.svg`;
+export const DEFAULT_BADGE_LOGO_URL = `${getBaseUrl()}ceroc-logo.png`;
 
 export function normalizeAssetPath(
   url: string,
@@ -23,7 +23,14 @@ export function normalizeAssetPath(
 
   const base = getBaseUrl();
 
-  if (trimmed === '/ceroc-badge.svg' || trimmed === 'ceroc-badge.svg') {
+  if (
+    trimmed === '/ceroc-logo.png' ||
+    trimmed === 'ceroc-logo.png' ||
+    trimmed === '/Transparent.png' ||
+    trimmed === 'Transparent.png' ||
+    trimmed === '/ceroc-badge.svg' ||
+    trimmed === 'ceroc-badge.svg'
+  ) {
     return DEFAULT_BADGE_LOGO_URL;
   }
 

@@ -5,6 +5,8 @@ interface ResilientImageProps {
   alt: string;
   fallbackLabel: string;
   className?: string;
+  width?: number;
+  height?: number;
 }
 
 export function ResilientImage({
@@ -12,6 +14,8 @@ export function ResilientImage({
   alt,
   fallbackLabel,
   className = 'w-full h-full object-cover',
+  width,
+  height,
 }: ResilientImageProps) {
   const [failed, setFailed] = useState(false);
 
@@ -37,6 +41,8 @@ export function ResilientImage({
     <img
       src={src}
       alt={alt}
+      width={width}
+      height={height}
       referrerPolicy="no-referrer"
       decoding="async"
       draggable={false}

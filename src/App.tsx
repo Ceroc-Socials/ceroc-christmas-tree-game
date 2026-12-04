@@ -190,13 +190,15 @@ export default function App() {
       <header className="border-b border-white/10 bg-[#0B0B0D]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-            {/* Clean Circular Ceroc Badge Slot (never stretched, squished, or recoloured) */}
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden bg-black shrink-0 flex items-center justify-center">
+            {/* Official Ceroc logo placed cleanly against dark header surface without stretching or clipping */}
+            <div className="h-12 sm:h-14 w-auto shrink-0 flex items-center justify-center">
               <ResilientImage
                 src={roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
-                alt="Ceroc"
+                alt="Ceroc logo"
                 fallbackLabel="Ceroc"
-                className="w-full h-full object-contain"
+                width={625}
+                height={696}
+                className="h-12 sm:h-14 w-auto object-contain"
               />
             </div>
 
