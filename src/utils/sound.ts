@@ -36,6 +36,10 @@ export function playTone(type: 'match' | 'wrong' | 'win' | 'place'): void {
       gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + duration + 0.02);
     };

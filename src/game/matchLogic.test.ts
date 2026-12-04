@@ -4,17 +4,49 @@ import {
   assignTreeWithSwap,
   buildShuffledBoard,
   calculateEndOfRoundScore,
+  createInitialRoundState,
   evaluateInstantGuess,
   placeTeacherOnTree,
   removeTeacherFromTree,
+  roundReducer,
   validateRoster,
 } from './matchLogic';
-import { SAMPLE_TEACHERS, SAMPLE_TREES } from './sampleRoster';
+import { RosterConfig, TeacherEntry, TreeEntry } from './types';
+import { normalizeAssetPath } from '../utils/assetPaths';
+import {
+  HOST_PASSCODE,
+  shouldOpenHostGateFromUrl,
+  verifyHostPasscode,
+} from '../utils/hostGate';
+
+const FIXTURE_TREES: TreeEntry[] = [
+  { id: 'tree-1', label: 'Tree 1', photoUrl: '/test/tree_1.jpg' },
+  { id: 'tree-2', label: 'Tree 2', photoUrl: '/test/tree_2.jpg' },
+  { id: 'tree-3', label: 'Tree 3', photoUrl: '/test/tree_3.jpg' },
+  { id: 'tree-4', label: 'Tree 4', photoUrl: '/test/tree_4.jpg' },
+  { id: 'tree-5', label: 'Tree 5', photoUrl: '/test/tree_5.jpg' },
+  { id: 'tree-6', label: 'Tree 6', photoUrl: '/test/tree_6.jpg' },
+];
+
+const FIXTURE_TEACHERS: TeacherEntry[] = [
+  { id: 'teacher-1', name: 'Sophie Bennett', photoUrl: '/test/t1.jpg', assignedTreeId: 'tree-1' },
+  { id: 'teacher-2', name: 'Oliver Hughes', photoUrl: '/test/t2.jpg', assignedTreeId: 'tree-2' },
+  { id: 'teacher-3', name: 'Chloe Griffiths', photoUrl: '/test/t3.jpg', assignedTreeId: 'tree-3' },
+  { id: 'teacher-4', name: 'Marcus Grant', photoUrl: '/test/t4.jpg', assignedTreeId: 'tree-4' },
+  { id: 'teacher-5', name: 'Priya Patel', photoUrl: '/test/t5.jpg', assignedTreeId: 'tree-5' },
+  { id: 'teacher-6', name: 'Callum Reid', photoUrl: '/test/t6.jpg', assignedTreeId: 'tree-6' },
+];
+
+const FIXTURE_ROSTER: RosterConfig = {
+  teachers: FIXTURE_TEACHERS,
+  trees: FIXTURE_TREES,
+  badgeLogoUrl: '/ceroc-christmas-tree-game/ceroc-badge.svg',
+};
 
 test('evaluateInstantGuess returns true only for the assigned tree', () => {
-  assert.equal(evaluateInstantGuess(SAMPLE_TEACHERS, 'teacher-1', 'tree-1'), true);
-  assert.equal(evaluateInstantGuess(SAMPLE_TEACHERS, 'teacher-1', 'tree-2'), false);
-  assert.equal(evaluateInstantGuess(SAMPLE_TEACHERS, 'missing', 'tree-1'), false);
+  assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'teacher-1', 'tree-1'), true);
+  assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'teacher-1', 'tree-2'), false);
+  assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'missing', 'tree-1'), false);
 });
 
 test('placeTeacherOnTree moves a teacher cleanly without duplicating across trees', () => {
@@ -22,11 +54,9 @@ test('placeTeacherOnTree moves a teacher cleanly without duplicating across tree
   placements = placeTeacherOnTree(placements, 'teacher-1', 'tree-2');
   assert.deepEqual(placements, { 'tree-2': 'teacher-1' });
 
-  // Moving teacher-1 to tree-3 removes them from tree-2
   placements = placeTeacherOnTree(placements, 'teacher-1', 'tree-3');
   assert.deepEqual(placements, { 'tree-3': 'teacher-1' });
 
-  // Placing teacher-2 onto tree-3 replaces teacher-1 cleanly
   placements = placeTeacherOnTree(placements, 'teacher-2', 'tree-3');
   assert.deepEqual(placements, { 'tree-3': 'teacher-2' });
 
@@ -36,14 +66,14 @@ test('placeTeacherOnTree moves a teacher cleanly without duplicating across tree
 
 test('calculateEndOfRoundScore totals exact matches out of total teachers', () => {
   const placements: Record<string, string> = {
-    'tree-1': 'teacher-1', // correct
-    'tree-2': 'teacher-2', // correct
-    'tree-3': 'teacher-3', // correct
-    'tree-4': 'teacher-4', // correct
-    'tree-5': 'teacher-5', // correct
-    'tree-6': 'teacher-1', // wrong (and duplicate simulated)
+    'tree-1': 'teacher-1',
+    'tree-2': 'teacher-2',
+    'tree-3': 'teacher-3',
+    'tree-4': 'teacher-4',
+    'tree-5': 'teacher-5',
+    'tree-6': 'teacher-1',
   };
-  const result = calculateEndOfRoundScore(SAMPLE_TEACHERS, SAMPLE_TREES, placements);
+  const result = calculateEndOfRoundScore(FIXTURE_TEACHERS, FIXTURE_TREES, placements);
   assert.equal(result.score, 5);
   assert.equal(result.total, 6);
   assert.equal(result.resultsByTreeId['tree-1'], true);
@@ -51,17 +81,16 @@ test('calculateEndOfRoundScore totals exact matches out of total teachers', () =
 });
 
 test('assignTreeWithSwap swaps assigned trees between two teachers', () => {
-  const updated = assignTreeWithSwap(SAMPLE_TEACHERS, 'teacher-1', 'tree-3');
+  const updated = assignTreeWithSwap(FIXTURE_TEACHERS, 'teacher-1', 'tree-3');
   const t1 = updated.find((t) => t.id === 'teacher-1');
   const t3 = updated.find((t) => t.id === 'teacher-3');
   assert.equal(t1?.assignedTreeId, 'tree-3');
   assert.equal(t3?.assignedTreeId, 'tree-1');
 });
 
-test('buildShuffledBoard avoids trivial 1-to-1 row alignment', () => {
-  const twoTeachers = SAMPLE_TEACHERS.slice(0, 2);
-  const twoTrees = SAMPLE_TREES.slice(0, 2);
-  // Deterministic rng returning 0.99 leaves Fisher-Yates identity order before anti-alignment adjustment
+test('buildShuffledBoard avoids trivial 1-to-1 row alignment for 2+ pairs and handles 1 pair', () => {
+  const twoTeachers = FIXTURE_TEACHERS.slice(0, 2);
+  const twoTrees = FIXTURE_TREES.slice(0, 2);
   const { shuffledTeachers, shuffledTrees } = buildShuffledBoard(
     twoTeachers,
     twoTrees,
@@ -71,16 +100,132 @@ test('buildShuffledBoard avoids trivial 1-to-1 row alignment', () => {
     (teacher, idx) => teacher.assignedTreeId === shuffledTrees[idx].id,
   );
   assert.equal(allAligned, false);
+
+  const onePair = buildShuffledBoard(
+    FIXTURE_TEACHERS.slice(0, 1),
+    FIXTURE_TREES.slice(0, 1),
+  );
+  assert.equal(onePair.shuffledTeachers.length, 1);
+  assert.equal(onePair.shuffledTrees.length, 1);
 });
 
-test('validateRoster accepts valid sample roster and rejects duplicate tree assignments', () => {
-  assert.equal(validateRoster(SAMPLE_TEACHERS, SAMPLE_TREES).valid, true);
+test('validateRoster supports 1+ pairs and rejects empty or duplicate assignments', () => {
+  assert.equal(validateRoster(FIXTURE_TEACHERS.slice(0, 1), FIXTURE_TREES.slice(0, 1)).valid, true);
+  assert.equal(validateRoster([], []).valid, false);
 
-  const duplicateTeachers = SAMPLE_TEACHERS.map((t) => ({
+  const duplicateTeachers = FIXTURE_TEACHERS.map((t) => ({
     ...t,
     assignedTreeId: 'tree-1',
   }));
-  const invalid = validateRoster(duplicateTeachers, SAMPLE_TREES);
+  const invalid = validateRoster(duplicateTeachers, FIXTURE_TREES);
   assert.equal(invalid.valid, false);
   assert.ok(invalid.errors.length > 0);
+});
+
+test('roundReducer prevents double-counting on rapid duplicate taps and resets cleanly across 50 rounds', () => {
+  let state = createInitialRoundState(FIXTURE_ROSTER, 'instant');
+
+  // Rapid double-tap on the same correct pair should count as 1 attempt, not 2
+  state = roundReducer(state, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-1',
+    treeId: 'tree-1',
+  });
+  state = roundReducer(state, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-1',
+    treeId: 'tree-1',
+  });
+  assert.equal(state.instantAttempts, 1);
+  assert.equal(Object.keys(state.instantMatches).length, 1);
+
+  // Repeated wrong guesses increment attemptSeq so shake replays cleanly
+  state = roundReducer(state, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-2',
+    treeId: 'tree-3',
+  });
+  const firstSeq = state.wrongFeedbackByTree['tree-3']?.attemptSeq;
+  state = roundReducer(state, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-2',
+    treeId: 'tree-3',
+  });
+  const secondSeq = state.wrongFeedbackByTree['tree-3']?.attemptSeq;
+  assert.equal(firstSeq, 2);
+  assert.equal(secondSeq, 3);
+
+  // 50 rapid reset rounds leave zero leaked selections or matches
+  for (let i = 0; i < 50; i++) {
+    state = roundReducer(state, {
+      type: 'RESET_ROUND',
+      roster: FIXTURE_ROSTER,
+      mode: i % 2 === 0 ? 'end-of-round' : 'instant',
+    });
+  }
+  assert.equal(state.selectedTeacherId, null);
+  assert.equal(state.instantAttempts, 0);
+  assert.deepEqual(state.instantMatches, {});
+  assert.deepEqual(state.endPlacements, {});
+  assert.equal(state.endScore, null);
+});
+
+test('roundReducer handles 12 pairs cleanly in end-of-round mode', () => {
+  const twelveTrees: TreeEntry[] = Array.from({ length: 12 }, (_, idx) => ({
+    id: `t-${idx + 1}`,
+    label: `Tree ${idx + 1}`,
+    photoUrl: '',
+  }));
+  const twelveTeachers: TeacherEntry[] = Array.from({ length: 12 }, (_, idx) => ({
+    id: `p-${idx + 1}`,
+    name: `Teacher ${idx + 1}`,
+    photoUrl: '',
+    assignedTreeId: `t-${idx + 1}`,
+  }));
+  const bigRoster: RosterConfig = {
+    teachers: twelveTeachers,
+    trees: twelveTrees,
+    badgeLogoUrl: '',
+  };
+
+  let state = createInitialRoundState(bigRoster, 'end-of-round');
+  for (let i = 0; i < 12; i++) {
+    state = roundReducer(state, {
+      type: 'PAIR_TEACHER_TREE',
+      teacherId: `p-${i + 1}`,
+      treeId: `t-${i + 1}`,
+    });
+  }
+  state = roundReducer(state, { type: 'CHECK_SCORE' });
+  assert.equal(state.endScore?.score, 12);
+  assert.equal(state.endScore?.total, 12);
+});
+
+test('normalizeAssetPath prefixes unprefixed local asset paths and maps bundled assets', () => {
+  assert.equal(
+    normalizeAssetPath('/src/assets/images/teacher_1.jpg'),
+    '/ceroc-christmas-tree-game/src/assets/images/teacher_1.jpg',
+  );
+  assert.equal(
+    normalizeAssetPath('/src/assets/images/teacher_1.jpg', {
+      'teacher_1.jpg': '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
+    }),
+    '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
+  );
+  assert.equal(
+    normalizeAssetPath('/ceroc-badge.svg'),
+    '/ceroc-christmas-tree-game/ceroc-badge.svg',
+  );
+  assert.equal(normalizeAssetPath('data:image/png;base64,abc'), 'data:image/png;base64,abc');
+});
+
+test('host gate verifies passcode and URL triggers accurately', () => {
+  assert.equal(verifyHostPasscode(HOST_PASSCODE), true);
+  assert.equal(verifyHostPasscode(`  ${HOST_PASSCODE.toUpperCase()}  `), true);
+  assert.equal(verifyHostPasscode('wrong-passcode'), false);
+
+  assert.equal(shouldOpenHostGateFromUrl('?host=1', ''), true);
+  assert.equal(shouldOpenHostGateFromUrl('?host=true', ''), true);
+  assert.equal(shouldOpenHostGateFromUrl('', '#host'), true);
+  assert.equal(shouldOpenHostGateFromUrl('', ''), false);
 });

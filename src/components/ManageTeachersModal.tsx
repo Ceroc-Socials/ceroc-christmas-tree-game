@@ -1,8 +1,13 @@
-import { Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { Lock, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { assignTreeWithSwap, validateRoster } from '../game/matchLogic';
-import { createDefaultRoster, DEFAULT_BADGE_LOGO_URL } from '../game/sampleRoster';
+import {
+  BUNDLED_IMAGES_BY_FILENAME,
+  createDefaultRoster,
+  DEFAULT_BADGE_LOGO_URL,
+} from '../game/sampleRoster';
 import { RosterConfig, TeacherEntry, TreeEntry } from '../game/types';
+import { normalizeAssetPath } from '../utils/assetPaths';
 import { readImageFileAsDataUrl } from '../utils/imageUpload';
 import { ResilientImage } from './ResilientImage';
 
@@ -11,6 +16,7 @@ interface ManageTeachersModalProps {
   roster: RosterConfig;
   onClose: () => void;
   onSave: (nextRoster: RosterConfig) => void;
+  onLockHost: () => void;
 }
 
 type ModalTab = 'teachers' | 'trees';
@@ -20,6 +26,7 @@ export function ManageTeachersModal({
   roster,
   onClose,
   onSave,
+  onLockHost,
 }: ManageTeachersModalProps) {
   const [activeTab, setActiveTab] = useState<ModalTab>('teachers');
   const [teachers, setTeachers] = useState<TeacherEntry[]>([]);
@@ -118,7 +125,7 @@ export function ManageTeachersModal({
   };
 
   const handleAddTeacherPair = () => {
-    const suffix = Date.now().toString().slice(-4);
+    const suffix = `${Date.now().toString().slice(-4)}-${Math.random().toString(36).slice(2, 5)}`;
     const nextNumber = trees.length + 1;
     const newTreeId = `tree-${suffix}-${nextNumber}`;
     const newTeacherId = `teacher-${suffix}-${nextNumber}`;
@@ -144,15 +151,14 @@ export function ManageTeachersModal({
   };
 
   const handleRemoveTeacher = (teacherId: string) => {
-    if (teachers.length <= 2) {
-      setErrorMsg('Keep at least 2 teachers in the game.');
+    if (teachers.length <= 1) {
+      setErrorMsg('Keep at least 1 teacher and Christmas tree pair to play.');
       return;
     }
     const target = teachers.find((t) => t.id === teacherId);
     const nextTeachers = teachers.filter((t) => t.id !== teacherId);
     setTeachers(nextTeachers);
     if (target && trees.length > nextTeachers.length) {
-      // Remove the teacher's tree if unused to keep pairs tidy
       const stillUsed = nextTeachers.some((t) => t.assignedTreeId === target.assignedTreeId);
       if (!stillUsed) {
         setTrees((prev) => prev.filter((tr) => tr.id !== target.assignedTreeId));
@@ -189,7 +195,7 @@ export function ManageTeachersModal({
     setErrorMsg(null);
   };
 
-  const handleResetSamples = () => {
+  const handleResetToDefault = () => {
     const sample = createDefaultRoster();
     setTeachers(sample.teachers);
     setTrees(sample.trees);
@@ -198,27 +204,29 @@ export function ManageTeachersModal({
   };
 
   const handleSave = () => {
-    const trimmedTeachers = teachers.map((t) => ({
+    const cleanedTeachers = teachers.map((t) => ({
       ...t,
       name: t.name.trim(),
-      photoUrl: t.photoUrl.trim(),
+      photoUrl: normalizeAssetPath(t.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
     }));
-    const trimmedTrees = trees.map((tr) => ({
+    const cleanedTrees = trees.map((tr) => ({
       ...tr,
       label: tr.label.trim() || 'Christmas tree',
-      photoUrl: tr.photoUrl.trim(),
+      photoUrl: normalizeAssetPath(tr.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
     }));
 
-    const check = validateRoster(trimmedTeachers, trimmedTrees);
+    const check = validateRoster(cleanedTeachers, cleanedTrees);
     if (!check.valid) {
       setErrorMsg(check.errors[0]);
       return;
     }
 
     onSave({
-      teachers: trimmedTeachers,
-      trees: trimmedTrees,
-      badgeLogoUrl: badgeLogoUrl.trim() || DEFAULT_BADGE_LOGO_URL,
+      teachers: cleanedTeachers,
+      trees: cleanedTrees,
+      badgeLogoUrl:
+        normalizeAssetPath(badgeLogoUrl, BUNDLED_IMAGES_BY_FILENAME) ||
+        DEFAULT_BADGE_LOGO_URL,
     });
     onClose();
   };
@@ -241,7 +249,7 @@ export function ManageTeachersModal({
               Manage Teachers
             </h2>
             <p className="text-xs sm:text-sm text-neutral-300 mt-1">
-              Edit names, upload portraits and Christmas trees, and assign matching pairs.
+              Session-only edits: update names, photos, and pairs for this device without storing any data.
             </p>
           </div>
           <button
@@ -281,14 +289,24 @@ export function ManageTeachersModal({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleResetSamples}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-[#FFA956] px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Reset sample roster
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetToDefault}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-[#FFA956] px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              Reset to default
+            </button>
+            <button
+              type="button"
+              onClick={onLockHost}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-white px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              Lock host view
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content */}
@@ -304,7 +322,7 @@ export function ManageTeachersModal({
 
           {activeTab === 'teachers' ? (
             <>
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center justify-between gap-4 flex-wrap">
                 <p className="text-xs sm:text-sm text-neutral-300">
                   Portraits use top-aligned framing so faces and heads are never clipped.
                 </p>
@@ -314,7 +332,7 @@ export function ManageTeachersModal({
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Add teacher
+                  Add pair
                 </button>
               </div>
 
@@ -407,7 +425,7 @@ export function ManageTeachersModal({
                               }
                               placeholder={
                                 teacher.photoUrl.startsWith('data:')
-                                  ? 'Uploaded photo saved'
+                                  ? 'Uploaded photo ready'
                                   : 'Paste image URL or upload'
                               }
                               className="w-full h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
@@ -436,23 +454,42 @@ export function ManageTeachersModal({
                           </div>
                         </div>
 
-                        {/* Quick Tree Photo Upload right alongside the teacher */}
                         {assignedTree && (
                           <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs text-neutral-300">
                               Matched tree photo:{' '}
                               <strong className="text-[#FFA956]">{assignedTree.label}</strong>
                             </span>
-                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors">
-                              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                              Upload tree photo
+                            <div className="flex items-center gap-2 flex-wrap">
                               <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleTreePhotoUpload(assignedTree.id, e)}
-                                className="sr-only"
+                                aria-label={`Tree URL for ${assignedTree.label}`}
+                                type="url"
+                                value={
+                                  assignedTree.photoUrl.startsWith('data:')
+                                    ? ''
+                                    : assignedTree.photoUrl
+                                }
+                                onChange={(e) =>
+                                  handleTreeField(assignedTree.id, 'photoUrl', e.target.value)
+                                }
+                                placeholder={
+                                  assignedTree.photoUrl.startsWith('data:')
+                                    ? 'Uploaded tree photo ready'
+                                    : 'Tree image URL'
+                                }
+                                className="h-8 w-44 px-2.5 rounded-md bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
                               />
-                            </label>
+                              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors">
+                                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                                Upload tree
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={(e) => handleTreePhotoUpload(assignedTree.id, e)}
+                                  className="sr-only"
+                                />
+                              </label>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -482,10 +519,10 @@ export function ManageTeachersModal({
                 </h3>
                 <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
                   <div className="w-16 h-16 rounded-full overflow-hidden bg-black shrink-0 flex items-center justify-center">
-                    <img
+                    <ResilientImage
                       src={badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
                       alt="Ceroc badge preview"
-                      referrerPolicy="no-referrer"
+                      fallbackLabel="Ceroc"
                       className="w-full h-full object-contain"
                     />
                   </div>
@@ -504,7 +541,7 @@ export function ManageTeachersModal({
                         onChange={(e) => setBadgeLogoUrl(e.target.value)}
                         placeholder={
                           badgeLogoUrl.startsWith('data:')
-                            ? 'Uploaded logo saved'
+                            ? 'Uploaded logo ready'
                             : 'Paste logo URL or upload'
                         }
                         className="flex-1 min-w-[200px] h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
@@ -548,82 +585,92 @@ export function ManageTeachersModal({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {trees.map((tree) => (
-                    <div
-                      key={tree.id}
-                      className="rounded-xl bg-[#1A1A20] border border-white/10 p-3.5 flex gap-3.5 items-start"
-                    >
-                      <div className="w-20 h-24 rounded-lg overflow-hidden bg-black shrink-0">
-                        <ResilientImage
-                          src={tree.photoUrl}
-                          alt={tree.label}
-                          fallbackLabel={tree.label}
-                          className="w-full h-full object-cover object-center"
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0 space-y-2">
-                        <div>
-                          <label
-                            htmlFor={`tree-label-${tree.id}`}
-                            className="block text-[11px] font-semibold text-neutral-300 mb-1"
-                          >
-                            Card label
-                          </label>
-                          <input
-                            id={`tree-label-${tree.id}`}
-                            type="text"
-                            value={tree.label}
-                            onChange={(e) =>
-                              handleTreeField(tree.id, 'label', e.target.value)
-                            }
-                            className="w-full h-9 px-2.5 rounded-lg bg-[#0E0E12] border border-white/15 text-sm text-white focus:outline-none focus:border-[#F87B03]"
+                  {trees.map((tree) => {
+                    const assignedTeacher = teachers.find(
+                      (t) => t.assignedTreeId === tree.id,
+                    );
+                    return (
+                      <div
+                        key={tree.id}
+                        className="rounded-xl bg-[#1A1A20] border border-white/10 p-3.5 flex gap-3.5 items-start"
+                      >
+                        <div className="w-20 h-24 rounded-lg overflow-hidden bg-black shrink-0">
+                          <ResilientImage
+                            src={tree.photoUrl}
+                            alt={tree.label}
+                            fallbackLabel={tree.label}
+                            className="w-full h-full object-cover object-center"
                           />
                         </div>
-                        <div>
-                          <label
-                            htmlFor={`tree-url-${tree.id}`}
-                            className="block text-[11px] font-semibold text-neutral-300 mb-1"
-                          >
-                            Tree image URL
-                          </label>
-                          <input
-                            id={`tree-url-${tree.id}`}
-                            type="url"
-                            value={tree.photoUrl.startsWith('data:') ? '' : tree.photoUrl}
-                            onChange={(e) =>
-                              handleTreeField(tree.id, 'photoUrl', e.target.value)
-                            }
-                            placeholder={
-                              tree.photoUrl.startsWith('data:')
-                                ? 'Uploaded photo saved'
-                                : 'Paste URL or upload'
-                            }
-                            className="w-full h-9 px-2.5 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
-                          />
-                        </div>
-                        <div className="flex items-center gap-2 pt-0.5">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors">
-                            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                            Upload
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div>
+                            <label
+                              htmlFor={`tree-label-${tree.id}`}
+                              className="block text-[11px] font-semibold text-neutral-300 mb-1"
+                            >
+                              Card label
+                            </label>
                             <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => handleTreePhotoUpload(tree.id, e)}
-                              className="sr-only"
+                              id={`tree-label-${tree.id}`}
+                              type="text"
+                              value={tree.label}
+                              onChange={(e) =>
+                                handleTreeField(tree.id, 'label', e.target.value)
+                              }
+                              className="w-full h-9 px-2.5 rounded-lg bg-[#0E0E12] border border-white/15 text-sm text-white focus:outline-none focus:border-[#F87B03]"
                             />
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTree(tree.id)}
-                            aria-label={`Delete ${tree.label}`}
-                            className="p-1.5 rounded-md bg-white/5 hover:bg-[#D6336C]/25 text-neutral-300 hover:text-white transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" aria-hidden="true" />
-                          </button>
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`tree-url-${tree.id}`}
+                              className="block text-[11px] font-semibold text-neutral-300 mb-1"
+                            >
+                              Tree image URL
+                            </label>
+                            <input
+                              id={`tree-url-${tree.id}`}
+                              type="url"
+                              value={tree.photoUrl.startsWith('data:') ? '' : tree.photoUrl}
+                              onChange={(e) =>
+                                handleTreeField(tree.id, 'photoUrl', e.target.value)
+                              }
+                              placeholder={
+                                tree.photoUrl.startsWith('data:')
+                                  ? 'Uploaded photo ready'
+                                  : 'Paste URL or upload'
+                              }
+                              className="w-full h-9 px-2.5 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
+                            />
+                          </div>
+                          {!assignedTeacher && (
+                            <p className="text-[11px] text-[#FFA956]">
+                              Unassigned — link to a teacher to include in rounds
+                            </p>
+                          )}
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors">
+                              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                              Upload
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleTreePhotoUpload(tree.id, e)}
+                                className="sr-only"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTree(tree.id)}
+                              aria-label={`Delete ${tree.label}`}
+                              className="p-1.5 rounded-md bg-white/5 hover:bg-[#D6336C]/25 text-neutral-300 hover:text-white transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

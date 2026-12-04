@@ -58,6 +58,7 @@ export function TreeCard({
 
   return (
     <div
+      key={hasWrongFeedback && wrongFeedback ? `wrong-${wrongFeedback.attemptSeq}` : 'steady'}
       onDragOver={(e) => onDragOver(e, tree.id)}
       onDragLeave={() => onDragLeave(tree.id)}
       onDrop={(e) => onDrop(e, tree.id)}

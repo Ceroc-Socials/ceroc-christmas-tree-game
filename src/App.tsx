@@ -1,174 +1,107 @@
-import { RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
+import { RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useReducer, useState, type DragEvent } from 'react';
+import { HostPasscodeModal } from './components/HostPasscodeModal';
 import { ManageTeachersModal } from './components/ManageTeachersModal';
+import { ResilientImage } from './components/ResilientImage';
 import { TeacherCard } from './components/TeacherCard';
 import { TreeCard } from './components/TreeCard';
-import {
-  buildShuffledBoard,
-  calculateEndOfRoundScore,
-  evaluateInstantGuess,
-  placeTeacherOnTree,
-  removeTeacherFromTree,
-} from './game/matchLogic';
-import { DEFAULT_BADGE_LOGO_URL } from './game/sampleRoster';
-import {
-  EndOfRoundScore,
-  GameMode,
-  InstantWrongFeedback,
-  RosterConfig,
-  TeacherEntry,
-  TreeEntry,
-} from './game/types';
+import { createInitialRoundState, roundReducer } from './game/matchLogic';
+import { createDefaultRoster, DEFAULT_BADGE_LOGO_URL } from './game/sampleRoster';
+import { GameMode, RosterConfig, TeacherEntry } from './game/types';
+import { shouldOpenHostGateFromUrl } from './utils/hostGate';
 import { playTone } from './utils/sound';
-import { loadRosterConfig, saveRosterConfig } from './utils/storage';
 
 export default function App() {
-  const [roster, setRoster] = useState<RosterConfig>(() => loadRosterConfig());
-  const [mode, setMode] = useState<GameMode>('instant');
+  // All roster edits remain strictly ephemeral in client-side state for this
+  // active browser session; zero personal data is stored or tracked.
+  const [roster, setRoster] = useState<RosterConfig>(() => createDefaultRoster());
+  const [round, dispatch] = useReducer(roundReducer, roster, (initialRoster) =>
+    createInitialRoundState(initialRoster, 'instant'),
+  );
 
-  const [shuffledTeachers, setShuffledTeachers] = useState<TeacherEntry[]>([]);
-  const [shuffledTrees, setShuffledTrees] = useState<TreeEntry[]>([]);
-
-  const [selectedTeacherId, setSelectedTeacherId] = useState<string | null>(null);
   const [draggedTeacherId, setDraggedTeacherId] = useState<string | null>(null);
   const [dragOverTreeId, setDragOverTreeId] = useState<string | null>(null);
 
-  // Instant check state: treeId -> teacherId for confirmed matches
-  const [instantMatches, setInstantMatches] = useState<Record<string, string>>({});
-  const [wrongFeedbackByTree, setWrongFeedbackByTree] = useState<
-    Record<string, InstantWrongFeedback>
-  >({});
-  const [instantAttempts, setInstantAttempts] = useState(0);
-
-  // End-of-round state: treeId -> teacherId
-  const [endPlacements, setEndPlacements] = useState<Record<string, string>>({});
-  const [endScore, setEndScore] = useState<EndOfRoundScore | null>(null);
-
+  // Discreet host gate state (UI convenience only; never persisted)
+  const [isHostUnlocked, setIsHostUnlocked] = useState(false);
+  const [isPasscodeOpen, setIsPasscodeOpen] = useState(() =>
+    typeof window !== 'undefined'
+      ? shouldOpenHostGateFromUrl(window.location.search, window.location.hash)
+      : false,
+  );
   const [isManageOpen, setIsManageOpen] = useState(false);
 
-  const startNewRound = useCallback((activeRoster: RosterConfig) => {
-    const activeTreeIds = new Set(activeRoster.teachers.map((t) => t.assignedTreeId));
-    const roundTrees = activeRoster.trees.filter((tr) => activeTreeIds.has(tr.id));
-    const { shuffledTeachers: nextTeachers, shuffledTrees: nextTrees } = buildShuffledBoard(
-      activeRoster.teachers,
-      roundTrees,
-    );
-    setShuffledTeachers(nextTeachers);
-    setShuffledTrees(nextTrees);
-    setSelectedTeacherId(null);
-    setDraggedTeacherId(null);
-    setDragOverTreeId(null);
-    setInstantMatches({});
-    setWrongFeedbackByTree({});
-    setInstantAttempts(0);
-    setEndPlacements({});
-    setEndScore(null);
-  }, []);
-
-  useEffect(() => {
-    startNewRound(roster);
-  }, [roster, startNewRound]);
-
-  const totalPairs = shuffledTeachers.length;
-  const instantMatchedCount = Object.keys(instantMatches).length;
+  const totalPairs = round.shuffledTeachers.length;
+  const instantMatchedCount = Object.keys(round.instantMatches).length;
   const isInstantComplete = totalPairs > 0 && instantMatchedCount === totalPairs;
-  const endPlacedCount = Object.keys(endPlacements).length;
-  const isEndComplete = Boolean(endScore);
+  const endPlacedCount = Object.keys(round.endPlacements).length;
+  const isEndComplete = Boolean(round.endScore);
 
   useEffect(() => {
-    const complete = mode === 'instant' ? isInstantComplete : isEndComplete;
+    const complete = round.mode === 'instant' ? isInstantComplete : isEndComplete;
     document.body.dataset.state = complete ? 'gameover' : 'playing';
-  }, [mode, isInstantComplete, isEndComplete]);
+  }, [round.mode, isInstantComplete, isEndComplete]);
+
+  useEffect(() => {
+    if (round.lastOutcome !== 'none') {
+      playTone(round.lastOutcome);
+    }
+  }, [round.lastOutcome, round.instantAttempts, round.endPlacements, round.endScore]);
 
   const matchedTeacherIds = useMemo(
-    () => new Set(Object.values(instantMatches)),
-    [instantMatches],
+    () => new Set(Object.values(round.instantMatches)),
+    [round.instantMatches],
   );
 
   const placedTreeByTeacherId = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const [treeId, teacherId] of Object.entries(endPlacements)) {
-      const tree = shuffledTrees.find((tr) => tr.id === treeId);
+    for (const [treeId, teacherId] of Object.entries(round.endPlacements)) {
+      const tree = round.shuffledTrees.find((tr) => tr.id === treeId);
       if (tree) {
         map[teacherId] = tree.label;
       }
     }
     return map;
-  }, [endPlacements, shuffledTrees]);
+  }, [round.endPlacements, round.shuffledTrees]);
 
   const teachersById = useMemo(() => {
     const map: Record<string, TeacherEntry> = {};
-    for (const t of shuffledTeachers) {
+    for (const t of round.shuffledTeachers) {
       map[t.id] = t;
     }
     return map;
-  }, [shuffledTeachers]);
+  }, [round.shuffledTeachers]);
 
-  const selectedTeacher = selectedTeacherId ? teachersById[selectedTeacherId] : undefined;
+  const selectedTeacher = round.selectedTeacherId
+    ? teachersById[round.selectedTeacherId]
+    : undefined;
 
-  const handleModeChange = (nextMode: GameMode) => {
-    if (nextMode === mode) return;
-    setMode(nextMode);
-    startNewRound(roster);
+  const startNewRound = (nextRoster: RosterConfig = roster, nextMode?: GameMode) => {
+    setDraggedTeacherId(null);
+    setDragOverTreeId(null);
+    dispatch({ type: 'RESET_ROUND', roster: nextRoster, mode: nextMode });
   };
 
-  const applyTeacherToTree = (teacherId: string, treeId: string) => {
-    const teacher = teachersById[teacherId];
-    if (!teacher) return;
-
-    if (mode === 'instant') {
-      if (instantMatches[treeId] || matchedTeacherIds.has(teacherId)) return;
-
-      setInstantAttempts((prev) => prev + 1);
-      const isCorrect = evaluateInstantGuess(shuffledTeachers, teacherId, treeId);
-      if (isCorrect) {
-        const nextMatches = { ...instantMatches, [treeId]: teacherId };
-        setInstantMatches(nextMatches);
-        setWrongFeedbackByTree((prev) => {
-          const next = { ...prev };
-          delete next[treeId];
-          return next;
-        });
-        setSelectedTeacherId(null);
-        if (Object.keys(nextMatches).length === totalPairs) {
-          playTone('win');
-        } else {
-          playTone('match');
-        }
-      } else {
-        setWrongFeedbackByTree((prev) => ({
-          ...prev,
-          [treeId]: {
-            treeId,
-            teacherId,
-            teacherName: teacher.name,
-          },
-        }));
-        setSelectedTeacherId(null);
-        playTone('wrong');
-      }
-    } else {
-      if (endScore) return;
-      setEndPlacements((prev) => placeTeacherOnTree(prev, teacherId, treeId));
-      setSelectedTeacherId(null);
-      playTone('place');
-    }
+  const handleModeChange = (nextMode: GameMode) => {
+    if (nextMode === round.mode) return;
+    startNewRound(roster, nextMode);
   };
 
   const handleSelectTeacher = (teacherId: string) => {
-    if (mode === 'instant' && matchedTeacherIds.has(teacherId)) return;
-    if (mode === 'end-of-round' && endScore) return;
-    setSelectedTeacherId((prev) => (prev === teacherId ? null : teacherId));
+    dispatch({ type: 'SELECT_TEACHER', teacherId });
   };
 
   const handleSelectTree = (treeId: string) => {
-    if (selectedTeacherId) {
-      applyTeacherToTree(selectedTeacherId, treeId);
+    if (round.selectedTeacherId) {
+      dispatch({
+        type: 'PAIR_TEACHER_TREE',
+        teacherId: round.selectedTeacherId,
+        treeId,
+      });
       return;
     }
-    if (mode === 'end-of-round' && !endScore && endPlacements[treeId]) {
-      // Tapping a paired tree when no teacher is selected picks up that teacher to move easily
-      setSelectedTeacherId(endPlacements[treeId]);
+    if (round.mode === 'end-of-round' && !round.endScore && round.endPlacements[treeId]) {
+      dispatch({ type: 'SELECT_TEACHER', teacherId: round.endPlacements[treeId] });
     }
   };
 
@@ -176,7 +109,9 @@ export default function App() {
     e.dataTransfer.setData('text/plain', teacherId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedTeacherId(teacherId);
-    setSelectedTeacherId(teacherId);
+    if (round.selectedTeacherId !== teacherId) {
+      dispatch({ type: 'SELECT_TEACHER', teacherId });
+    }
   };
 
   const handleDragEnd = () => {
@@ -204,59 +139,63 @@ export default function App() {
     setDraggedTeacherId(null);
     setDragOverTreeId(null);
     if (teacherId) {
-      applyTeacherToTree(teacherId, treeId);
-    }
-  };
-
-  const handleRetryWrong = (treeId: string) => {
-    setWrongFeedbackByTree((prev) => {
-      const next = { ...prev };
-      delete next[treeId];
-      return next;
-    });
-  };
-
-  const handleRemovePlaced = (treeId: string) => {
-    if (endScore) return;
-    setEndPlacements((prev) => removeTeacherFromTree(prev, treeId));
-  };
-
-  const handleCheckScore = () => {
-    if (endPlacedCount < totalPairs) return;
-    const result = calculateEndOfRoundScore(shuffledTeachers, shuffledTrees, endPlacements);
-    setEndScore(result);
-    setSelectedTeacherId(null);
-    if (result.score === result.total) {
-      playTone('win');
-    } else {
-      playTone('match');
+      dispatch({ type: 'PAIR_TEACHER_TREE', teacherId, treeId });
     }
   };
 
   const handleSaveRoster = (nextRoster: RosterConfig) => {
-    saveRosterConfig(nextRoster);
     setRoster(nextRoster);
+    startNewRound(nextRoster);
+  };
+
+  const handleOpenHostControls = () => {
+    if (isHostUnlocked) {
+      setIsManageOpen(true);
+    } else {
+      setIsPasscodeOpen(true);
+    }
+  };
+
+  const handlePasscodeUnlock = () => {
+    setIsHostUnlocked(true);
+    setIsPasscodeOpen(false);
+    setIsManageOpen(true);
+  };
+
+  const handleLockHost = () => {
+    setIsHostUnlocked(false);
+    setIsManageOpen(false);
   };
 
   const progressText =
-    mode === 'instant'
+    round.mode === 'instant'
       ? `${instantMatchedCount} / ${totalPairs} Matched`
-      : endScore
-        ? `Score: ${endScore.score} / ${endScore.total}`
+      : round.endScore
+        ? `Score: ${round.endScore.score} / ${round.endScore.total}`
         : `${endPlacedCount} / ${totalPairs} Placed`;
+
+  const teacherGridCols =
+    totalPairs <= 2 ? 'grid-cols-2 max-w-md' : 'grid-cols-3 lg:grid-cols-3';
+
+  const treeGridCols =
+    totalPairs <= 2
+      ? 'grid-cols-2 max-w-lg'
+      : totalPairs >= 7
+        ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4'
+        : 'grid-cols-2 sm:grid-cols-3';
 
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
-      {/* Header */}
+      {/* Clean Player Header */}
       <header className="border-b border-white/10 bg-[#0B0B0D]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
             {/* Clean Circular Ceroc Badge Slot (never stretched, squished, or recoloured) */}
             <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden bg-black shrink-0 flex items-center justify-center">
-              <img
+              <ResilientImage
                 src={roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
                 alt="Ceroc"
-                referrerPolicy="no-referrer"
+                fallbackLabel="Ceroc"
                 className="w-full h-full object-contain"
               />
             </div>
@@ -271,16 +210,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsManageOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-lg bg-[#1A1A20] hover:bg-[#25252E] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <SlidersHorizontal className="w-4 h-4 text-[#FFA956]" aria-hidden="true" />
-              Manage teachers
-            </button>
-
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => startNewRound(roster)}
@@ -304,9 +234,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleModeChange('instant')}
-              aria-pressed={mode === 'instant'}
+              aria-pressed={round.mode === 'instant'}
               className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                mode === 'instant'
+                round.mode === 'instant'
                   ? 'bg-[#F87B03] text-black'
                   : 'text-neutral-300 hover:text-white'
               }`}
@@ -316,9 +246,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleModeChange('end-of-round')}
-              aria-pressed={mode === 'end-of-round'}
+              aria-pressed={round.mode === 'end-of-round'}
               className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                mode === 'end-of-round'
+                round.mode === 'end-of-round'
                   ? 'bg-[#F87B03] text-black'
                   : 'text-neutral-300 hover:text-white'
               }`}
@@ -332,25 +262,25 @@ export default function App() {
               <span data-testid="progress-counter" className="text-[#FFA956]">
                 {progressText}
               </span>
-              {mode === 'instant' && instantAttempts > 0 && (
+              {round.mode === 'instant' && round.instantAttempts > 0 && (
                 <>
                   <span aria-hidden="true" className="text-neutral-600">
                     ·
                   </span>
                   <span className="text-neutral-300">
-                    {instantAttempts} {instantAttempts === 1 ? 'guess' : 'guesses'}
+                    {round.instantAttempts} {round.instantAttempts === 1 ? 'guess' : 'guesses'}
                   </span>
                 </>
               )}
             </div>
 
-            {mode === 'end-of-round' && !endScore && (
+            {round.mode === 'end-of-round' && !round.endScore && (
               <button
                 type="button"
-                onClick={handleCheckScore}
-                disabled={endPlacedCount < totalPairs}
+                onClick={() => dispatch({ type: 'CHECK_SCORE' })}
+                disabled={endPlacedCount < totalPairs || totalPairs === 0}
                 className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap ${
-                  endPlacedCount === totalPairs
+                  totalPairs > 0 && endPlacedCount === totalPairs
                     ? 'bg-[#D6336C] hover:bg-[#b82759] text-white cursor-pointer'
                     : 'bg-[#1D1D24] text-neutral-400 cursor-not-allowed'
                 }`}
@@ -362,7 +292,7 @@ export default function App() {
         </section>
 
         {/* Round Completion / Score Summary */}
-        {mode === 'instant' && isInstantComplete && (
+        {round.mode === 'instant' && isInstantComplete && (
           <section
             aria-live="polite"
             data-testid="round-summary"
@@ -373,7 +303,8 @@ export default function App() {
                 All {totalPairs} Matched
               </h2>
               <p className="text-sm text-neutral-200 mt-1 tabular-nums">
-                Completed in {instantAttempts} {instantAttempts === 1 ? 'guess' : 'guesses'}.
+                Completed in {round.instantAttempts}{' '}
+                {round.instantAttempts === 1 ? 'guess' : 'guesses'}.
               </p>
             </div>
             <button
@@ -387,7 +318,7 @@ export default function App() {
           </section>
         )}
 
-        {mode === 'end-of-round' && endScore && (
+        {round.mode === 'end-of-round' && round.endScore && (
           <section
             aria-live="polite"
             data-testid="round-summary"
@@ -395,10 +326,10 @@ export default function App() {
           >
             <div>
               <h2 className="font-display text-3xl uppercase leading-none text-white tabular-nums">
-                You Scored {endScore.score} / {endScore.total}
+                You Scored {round.endScore.score} / {round.endScore.total}
               </h2>
               <p className="text-sm text-neutral-200 mt-1">
-                {endScore.score === endScore.total
+                {round.endScore.score === round.endScore.total
                   ? 'Full house — every teacher matched to their tree.'
                   : 'Check the cards below to see which pairs were right.'}
               </p>
@@ -414,93 +345,126 @@ export default function App() {
           </section>
         )}
 
-        {/* Responsive Matching Grid: Teachers + Christmas Trees */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start">
-          {/* Teachers Column */}
-          <section aria-labelledby="teachers-heading" className="lg:col-span-5 space-y-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2
-                id="teachers-heading"
-                className="font-display text-2xl sm:text-3xl uppercase text-white"
-              >
-                Teachers
-              </h2>
-              <span className="text-xs text-neutral-400">
-                {selectedTeacher
-                  ? `Selected: ${selectedTeacher.name}`
-                  : 'Tap or drag a portrait'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 lg:grid-cols-3 gap-2.5 sm:gap-3">
-              {shuffledTeachers.map((teacher) => (
-                <TeacherCard
-                  key={teacher.id}
-                  teacher={teacher}
-                  isSelected={selectedTeacherId === teacher.id}
-                  isMatched={mode === 'instant' && matchedTeacherIds.has(teacher.id)}
-                  placedTreeLabel={
-                    mode === 'end-of-round' ? placedTreeByTeacherId[teacher.id] : undefined
-                  }
-                  onSelect={handleSelectTeacher}
-                  onDragStart={handleDragStart}
-                  onDragEnd={handleDragEnd}
-                />
-              ))}
-            </div>
+        {totalPairs === 0 ? (
+          <section className="rounded-xl bg-[#16161B] border border-white/10 p-8 text-center space-y-3">
+            <h2 className="font-display text-3xl uppercase text-white">
+              No Pairs Ready Yet
+            </h2>
+            <p className="text-sm text-neutral-300">
+              Open Host controls below to add teacher and Christmas tree pairs.
+            </p>
           </section>
+        ) : (
+          /* Responsive Matching Grid: Teachers + Christmas Trees */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start">
+            {/* Teachers Column */}
+            <section aria-labelledby="teachers-heading" className="lg:col-span-5 space-y-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2
+                  id="teachers-heading"
+                  className="font-display text-2xl sm:text-3xl uppercase text-white"
+                >
+                  Teachers
+                </h2>
+                <span className="text-xs text-neutral-400">
+                  {selectedTeacher
+                    ? `Selected: ${selectedTeacher.name}`
+                    : 'Tap or drag a portrait'}
+                </span>
+              </div>
 
-          {/* Christmas Trees Column */}
-          <section aria-labelledby="trees-heading" className="lg:col-span-7 space-y-3.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2
-                id="trees-heading"
-                className="font-display text-2xl sm:text-3xl uppercase text-white"
-              >
-                Christmas Trees
-              </h2>
-              <span className="text-xs text-neutral-400">
-                {mode === 'end-of-round' && !endScore && endPlacedCount < totalPairs
-                  ? `Place all ${totalPairs} to check your score`
-                  : 'Drop or tap here to pair'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 sm:gap-4">
-              {shuffledTrees.map((tree) => {
-                const matchedTeacherId = instantMatches[tree.id];
-                const placedTeacherId = endPlacements[tree.id];
-                return (
-                  <TreeCard
-                    key={tree.id}
-                    tree={tree}
-                    mode={mode}
-                    canAcceptSelection={Boolean(selectedTeacherId)}
-                    isDragTarget={dragOverTreeId === tree.id}
-                    matchedTeacher={
-                      matchedTeacherId ? teachersById[matchedTeacherId] : undefined
+              <div className={`grid gap-2.5 sm:gap-3 ${teacherGridCols}`}>
+                {round.shuffledTeachers.map((teacher) => (
+                  <TeacherCard
+                    key={teacher.id}
+                    teacher={teacher}
+                    isSelected={round.selectedTeacherId === teacher.id}
+                    isMatched={
+                      round.mode === 'instant' && matchedTeacherIds.has(teacher.id)
                     }
-                    placedTeacher={
-                      placedTeacherId ? teachersById[placedTeacherId] : undefined
+                    placedTreeLabel={
+                      round.mode === 'end-of-round'
+                        ? placedTreeByTeacherId[teacher.id]
+                        : undefined
                     }
-                    wrongFeedback={wrongFeedbackByTree[tree.id]}
-                    endOfRoundCorrect={endScore?.resultsByTreeId[tree.id]}
-                    isChecked={Boolean(endScore)}
-                    onSelectTree={handleSelectTree}
-                    onRetryWrong={handleRetryWrong}
-                    onRemovePlaced={handleRemovePlaced}
-                    onDragOver={handleDragOverTree}
-                    onDragLeave={handleDragLeaveTree}
-                    onDrop={handleDropOnTree}
+                    onSelect={handleSelectTeacher}
+                    onDragStart={handleDragStart}
+                    onDragEnd={handleDragEnd}
                   />
-                );
-              })}
-            </div>
-          </section>
-        </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Christmas Trees Column */}
+            <section aria-labelledby="trees-heading" className="lg:col-span-7 space-y-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2
+                  id="trees-heading"
+                  className="font-display text-2xl sm:text-3xl uppercase text-white"
+                >
+                  Christmas Trees
+                </h2>
+                <span className="text-xs text-neutral-400">
+                  {round.mode === 'end-of-round' &&
+                  !round.endScore &&
+                  endPlacedCount < totalPairs
+                    ? `Place all ${totalPairs} to check your score`
+                    : 'Drop or tap here to pair'}
+                </span>
+              </div>
+
+              <div className={`grid gap-3.5 sm:gap-4 ${treeGridCols}`}>
+                {round.shuffledTrees.map((tree) => {
+                  const matchedTeacherId = round.instantMatches[tree.id];
+                  const placedTeacherId = round.endPlacements[tree.id];
+                  return (
+                    <TreeCard
+                      key={tree.id}
+                      tree={tree}
+                      mode={round.mode}
+                      canAcceptSelection={Boolean(round.selectedTeacherId)}
+                      isDragTarget={dragOverTreeId === tree.id}
+                      matchedTeacher={
+                        matchedTeacherId ? teachersById[matchedTeacherId] : undefined
+                      }
+                      placedTeacher={
+                        placedTeacherId ? teachersById[placedTeacherId] : undefined
+                      }
+                      wrongFeedback={round.wrongFeedbackByTree[tree.id]}
+                      endOfRoundCorrect={round.endScore?.resultsByTreeId[tree.id]}
+                      isChecked={Boolean(round.endScore)}
+                      onSelectTree={handleSelectTree}
+                      onRetryWrong={(id) => dispatch({ type: 'RETRY_WRONG', treeId: id })}
+                      onRemovePlaced={(id) =>
+                        dispatch({ type: 'REMOVE_PLACED', treeId: id })
+                      }
+                      onDragOver={handleDragOverTree}
+                      onDragLeave={handleDragLeaveTree}
+                      onDrop={handleDropOnTree}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
       </main>
 
-      {/* Mobile Tap-to-Match Selection Prompt (shown only while a teacher is selected, well within 15% cap) */}
+      {/* Discreet Footer Host Access */}
+      <footer className="border-t border-white/5 bg-[#0B0B0D]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 text-xs text-neutral-500">
+          <span>Ceroc Christmas Party Game</span>
+          <button
+            type="button"
+            onClick={handleOpenHostControls}
+            className="min-h-[36px] px-2 text-xs text-neutral-500 hover:text-neutral-300 transition-colors cursor-pointer"
+          >
+            {isHostUnlocked ? 'Host controls (unlocked)' : 'Host controls'}
+          </button>
+        </div>
+      </footer>
+
+      {/* Mobile Tap-to-Match Selection Prompt */}
       {selectedTeacher && (
         <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#16161B] border-t border-[#D6336C] px-4 py-2.5 flex items-center justify-between gap-3">
           <p className="text-xs font-semibold text-white truncate">
@@ -508,7 +472,7 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={() => setSelectedTeacherId(null)}
+            onClick={() => dispatch({ type: 'SELECT_TEACHER', teacherId: null })}
             className="px-3 py-1.5 min-h-[36px] rounded-md bg-white/10 text-xs font-semibold text-white shrink-0 cursor-pointer"
           >
             Clear
@@ -516,12 +480,20 @@ export default function App() {
         </div>
       )}
 
-      {/* Manage Teachers Modal */}
+      {/* Discreet Host Passcode Modal */}
+      <HostPasscodeModal
+        isOpen={isPasscodeOpen}
+        onClose={() => setIsPasscodeOpen(false)}
+        onUnlock={handlePasscodeUnlock}
+      />
+
+      {/* Staff / Host Manage Teachers Modal */}
       <ManageTeachersModal
         isOpen={isManageOpen}
         roster={roster}
         onClose={() => setIsManageOpen(false)}
         onSave={handleSaveRoster}
+        onLockHost={handleLockHost}
       />
     </div>
   );

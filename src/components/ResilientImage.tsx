@@ -26,7 +26,7 @@ export function ResilientImage({
         aria-label={alt}
         className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#1F1F26] to-[#111115] px-4 text-center"
       >
-        <span className="font-display text-2xl tracking-wide text-[#FFA956] uppercase">
+        <span className="font-display text-xl sm:text-2xl tracking-wide text-[#FFA956] uppercase break-words max-w-full">
           {fallbackLabel}
         </span>
       </div>
@@ -38,6 +38,7 @@ export function ResilientImage({
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
+      decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
       className={className}
