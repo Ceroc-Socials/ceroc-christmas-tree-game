@@ -1,0 +1,8 @@
+{
+  "name": "Match The Teacher To Their Christmas Tree",
+  "description": "A festive Ceroc matching game where players pair each dance teacher with their Christmas tree using tap-to-match or drag-and-drop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
