@@ -34,8 +34,38 @@
   animation: gentle-shake 0.32s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes snowfall-fall {
+  0% {
+    transform: translate3d(0, -8vh, 0);
+  }
+  25% {
+    transform: translate3d(var(--snow-drift, 14px), 22vh, 0);
+  }
+  50% {
+    transform: translate3d(calc(var(--snow-drift, 14px) * -0.55), 52vh, 0);
+  }
+  75% {
+    transform: translate3d(calc(var(--snow-drift, 14px) * 0.75), 82vh, 0);
+  }
+  100% {
+    transform: translate3d(0, 108vh, 0);
+  }
+}
+
+.snowflake-particle {
+  animation-name: snowfall-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-shake {
     animation: none;
+  }
+
+  .snowflake-particle {
+    animation: none;
+    display: none;
   }
 }

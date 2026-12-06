@@ -12,6 +12,20 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'serve-root-in-dev',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use((req, _res, next) => {
+            if (req.url === '/' || req.url?.startsWith('/?')) {
+              const queryIndex = req.url.indexOf('?');
+              const query = queryIndex >= 0 ? req.url.slice(queryIndex) : '';
+              req.url = `/ceroc-christmas-tree-game/${query}`;
+            }
+            next();
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

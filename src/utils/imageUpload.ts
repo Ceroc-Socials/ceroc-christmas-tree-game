@@ -14,13 +14,6 @@ export function readImageFileAsDataUrl(
         return;
       }
 
-      if (file.type === 'image/svg+xml' || preserveTransparency) {
-        if (file.type === 'image/svg+xml') {
-          resolve(rawDataUrl);
-          return;
-        }
-      }
-
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
@@ -31,14 +24,14 @@ export function readImageFileAsDataUrl(
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(rawDataUrl);
+          reject(new Error('Could not process the selected image.'));
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
         const outputType = preserveTransparency ? 'image/png' : 'image/jpeg';
         resolve(canvas.toDataURL(outputType, 0.86));
       };
-      img.onerror = () => resolve(rawDataUrl);
+      img.onerror = () => reject(new Error('Unsupported or unreadable image file.'));
       img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);

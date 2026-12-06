@@ -14,7 +14,12 @@ import {
   validateRoster,
 } from './matchLogic';
 import { RosterConfig, TeacherEntry, TreeEntry } from './types';
-import { normalizeAssetPath } from '../utils/assetPaths';
+import {
+  isSafeImageUrl,
+  normalizeAssetPath,
+  sanitizePlainText,
+  validateCustomImageUrl,
+} from '../utils/assetPaths';
 import {
   HOST_PASSCODE,
   shouldOpenHostGateFromUrl,
@@ -291,6 +296,47 @@ test('normalizeAssetPath prefixes unprefixed local asset paths and maps bundled 
     '/ceroc-christmas-tree-game/ceroc-logo.png',
   );
   assert.equal(normalizeAssetPath('data:image/png;base64,abc'), 'data:image/png;base64,abc');
+  assert.equal(
+    normalizeAssetPath('https://cdn.example.co.uk/ceroc/tree.jpg'),
+    'https://cdn.example.co.uk/ceroc/tree.jpg',
+  );
+  // Reject unsafe protocols and non-raster data URLs
+  assert.equal(normalizeAssetPath('javascript:alert(1)'), '');
+  assert.equal(normalizeAssetPath('http://insecure.example.com/photo.jpg'), '');
+  assert.equal(normalizeAssetPath('//evil.example.com/photo.jpg'), '');
+  assert.equal(normalizeAssetPath('data:image/svg+xml;base64,PHN2Zz4='), '');
+  assert.equal(normalizeAssetPath('data:text/html,<script>alert(1)</script>'), '');
+});
+
+test('validateCustomImageUrl and sanitizePlainText enforce safe https URLs and clean text', () => {
+  assert.equal(isSafeImageUrl('https://images.example.com/a.webp'), true);
+  assert.equal(isSafeImageUrl('http://images.example.com/a.webp'), false);
+  assert.equal(isSafeImageUrl('javascript:alert(1)'), false);
+
+  assert.equal(validateCustomImageUrl('').valid, true);
+  assert.equal(validateCustomImageUrl('https://images.example.com/tree.png').valid, true);
+  assert.equal(validateCustomImageUrl('http://images.example.com/tree.png').valid, false);
+  assert.equal(validateCustomImageUrl('javascript:alert(1)').valid, false);
+
+  assert.equal(sanitizePlainText('  Sophie\u0000\nBennett  '), 'Sophie Bennett');
+
+  const maliciousRoster = JSON.stringify({
+    seasonTitle: 'Ceroc\u0007 Party',
+    trees: [{ id: 't1', label: 'Tree\u001b 1', photoUrl: 'javascript:alert(1)' }],
+    teachers: [
+      {
+        id: 'p1',
+        name: 'Sophie <script>',
+        photoUrl: 'http://insecure.example.com/p1.jpg',
+        assignedTreeId: 't1',
+      },
+    ],
+  });
+  const imported = parseRosterImport(maliciousRoster);
+  assert.equal(imported.roster?.seasonTitle, 'Ceroc Party');
+  assert.equal(imported.roster?.trees[0]?.label, 'Tree 1');
+  assert.equal(imported.roster?.trees[0]?.photoUrl, '');
+  assert.equal(imported.roster?.teachers[0]?.photoUrl, '');
 });
 
 test('host gate verifies passcode and URL triggers accurately', () => {
@@ -300,6 +346,9 @@ test('host gate verifies passcode and URL triggers accurately', () => {
 
   assert.equal(shouldOpenHostGateFromUrl('?host=1', ''), true);
   assert.equal(shouldOpenHostGateFromUrl('?host=true', ''), true);
+  assert.equal(shouldOpenHostGateFromUrl('?edit=roster', ''), true);
   assert.equal(shouldOpenHostGateFromUrl('', '#host'), true);
+  assert.equal(shouldOpenHostGateFromUrl('', '#staff'), true);
+  assert.equal(shouldOpenHostGateFromUrl('', '#edit-roster'), true);
   assert.equal(shouldOpenHostGateFromUrl('', ''), false);
 });

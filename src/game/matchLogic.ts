@@ -1,4 +1,8 @@
-import { DEFAULT_BADGE_LOGO_URL, normalizeAssetPath } from '../utils/assetPaths';
+import {
+  DEFAULT_BADGE_LOGO_URL,
+  normalizeAssetPath,
+  sanitizePlainText,
+} from '../utils/assetPaths';
 import {
   EndOfRoundScore,
   GameMode,
@@ -193,8 +197,10 @@ export function serializeRosterExport(roster: RosterConfig): string {
   return JSON.stringify(
     {
       version: 1,
-      seasonTitle: roster.seasonTitle?.trim() || 'Ceroc Christmas Party Game',
-      badgeLogoUrl: roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL,
+      seasonTitle:
+        sanitizePlainText(roster.seasonTitle || '') || 'Ceroc Christmas Party Game',
+      badgeLogoUrl:
+        normalizeAssetPath(roster.badgeLogoUrl || '') || DEFAULT_BADGE_LOGO_URL,
       teachers: roster.teachers,
       trees: roster.trees,
     },
@@ -225,32 +231,38 @@ export function parseRosterImport(
 
   const trees: TreeEntry[] = obj.trees
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item, idx) => ({
-      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `tree-${idx + 1}`,
-      label:
-        typeof item.label === 'string' && item.label.trim()
-          ? item.label.trim()
-          : `Tree ${idx + 1}`,
-      photoUrl:
-        typeof item.photoUrl === 'string'
-          ? normalizeAssetPath(item.photoUrl, bundledImagesByFilename)
-          : '',
-    }));
+    .map((item, idx) => {
+      const cleanLabel =
+        typeof item.label === 'string' ? sanitizePlainText(item.label) : '';
+      return {
+        id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `tree-${idx + 1}`,
+        label: cleanLabel || `Tree ${idx + 1}`,
+        photoUrl:
+          typeof item.photoUrl === 'string'
+            ? normalizeAssetPath(item.photoUrl, bundledImagesByFilename)
+            : '',
+      };
+    });
 
   const teachers: TeacherEntry[] = obj.teachers
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item, idx) => ({
-      id:
-        typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `teacher-${idx + 1}`,
-      name: typeof item.name === 'string' ? item.name.trim() : '',
-      photoUrl:
-        typeof item.photoUrl === 'string'
-          ? normalizeAssetPath(item.photoUrl, bundledImagesByFilename)
-          : '',
-      assignedTreeId:
-        typeof item.assignedTreeId === 'string' ? item.assignedTreeId.trim() : '',
-      funFact: typeof item.funFact === 'string' ? item.funFact.trim() : undefined,
-    }));
+    .map((item, idx) => {
+      const cleanName = typeof item.name === 'string' ? sanitizePlainText(item.name) : '';
+      const cleanFact =
+        typeof item.funFact === 'string' ? sanitizePlainText(item.funFact) : '';
+      return {
+        id:
+          typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `teacher-${idx + 1}`,
+        name: cleanName,
+        photoUrl:
+          typeof item.photoUrl === 'string'
+            ? normalizeAssetPath(item.photoUrl, bundledImagesByFilename)
+            : '',
+        assignedTreeId:
+          typeof item.assignedTreeId === 'string' ? item.assignedTreeId.trim() : '',
+        funFact: cleanFact || undefined,
+      };
+    });
 
   const check = validateRoster(teachers, trees);
   if (!check.valid) {
@@ -258,10 +270,7 @@ export function parseRosterImport(
   }
 
   const rawBadge = typeof obj.badgeLogoUrl === 'string' ? obj.badgeLogoUrl : '';
-  const seasonTitle =
-    typeof obj.seasonTitle === 'string' && obj.seasonTitle.trim()
-      ? obj.seasonTitle.trim()
-      : undefined;
+  const rawTitle = typeof obj.seasonTitle === 'string' ? sanitizePlainText(obj.seasonTitle) : '';
 
   return {
     roster: {
@@ -269,7 +278,7 @@ export function parseRosterImport(
       trees,
       badgeLogoUrl:
         normalizeAssetPath(rawBadge, bundledImagesByFilename) || DEFAULT_BADGE_LOGO_URL,
-      seasonTitle,
+      seasonTitle: rawTitle || undefined,
     },
   };
 }

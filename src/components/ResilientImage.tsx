@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isSafeImageUrl } from '../utils/assetPaths';
 
 interface ResilientImageProps {
   src: string;
@@ -23,7 +24,9 @@ export function ResilientImage({
     setFailed(false);
   }, [src]);
 
-  if (!src || failed) {
+  const safeSrc = src && isSafeImageUrl(src) ? src.trim() : '';
+
+  if (!safeSrc || failed) {
     return (
       <div
         role="img"
@@ -39,7 +42,7 @@ export function ResilientImage({
 
   return (
     <img
-      src={src}
+      src={safeSrc}
       alt={alt}
       width={width}
       height={height}

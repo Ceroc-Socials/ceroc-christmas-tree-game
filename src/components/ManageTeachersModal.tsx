@@ -12,7 +12,11 @@ import {
   DEFAULT_BADGE_LOGO_URL,
 } from '../game/sampleRoster';
 import { RosterConfig, TeacherEntry, TreeEntry } from '../game/types';
-import { normalizeAssetPath } from '../utils/assetPaths';
+import {
+  normalizeAssetPath,
+  sanitizePlainText,
+  validateCustomImageUrl,
+} from '../utils/assetPaths';
 import { readImageFileAsDataUrl } from '../utils/imageUpload';
 import { ResilientImage } from './ResilientImage';
 
@@ -215,32 +219,68 @@ export function ManageTeachersModal({
     setStatusMsg('Restored default 6-pair Ceroc Christmas lineup.');
   };
 
-  const handleExportRosterJson = () => {
-    const cleanedTeachers = teachers.map((t) => ({
-      ...t,
-      name: t.name.trim(),
-      funFact: t.funFact?.trim() || undefined,
-      photoUrl: normalizeAssetPath(t.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
-    }));
-    const cleanedTrees = trees.map((tr) => ({
-      ...tr,
-      label: tr.label.trim() || 'Christmas tree',
-      photoUrl: normalizeAssetPath(tr.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
-    }));
+  const buildValidatedRoster = (): { roster?: RosterConfig; error?: string } => {
+    const cleanedTeachers: TeacherEntry[] = [];
+    for (const t of teachers) {
+      const urlCheck = validateCustomImageUrl(t.photoUrl);
+      if (!urlCheck.valid) {
+        return {
+          error: `${sanitizePlainText(t.name) || 'Teacher'}: ${urlCheck.error}`,
+        };
+      }
+      cleanedTeachers.push({
+        ...t,
+        name: sanitizePlainText(t.name),
+        funFact: sanitizePlainText(t.funFact || '') || undefined,
+        photoUrl: normalizeAssetPath(urlCheck.sanitized, BUNDLED_IMAGES_BY_FILENAME),
+      });
+    }
+
+    const cleanedTrees: TreeEntry[] = [];
+    for (const tr of trees) {
+      const urlCheck = validateCustomImageUrl(tr.photoUrl);
+      if (!urlCheck.valid) {
+        return {
+          error: `${sanitizePlainText(tr.label) || 'Tree'}: ${urlCheck.error}`,
+        };
+      }
+      cleanedTrees.push({
+        ...tr,
+        label: sanitizePlainText(tr.label) || 'Christmas tree',
+        photoUrl: normalizeAssetPath(urlCheck.sanitized, BUNDLED_IMAGES_BY_FILENAME),
+      });
+    }
+
+    const badgeCheck = validateCustomImageUrl(badgeLogoUrl);
+    if (!badgeCheck.valid) {
+      return { error: `Header logo: ${badgeCheck.error}` };
+    }
+
     const check = validateRoster(cleanedTeachers, cleanedTrees);
     if (!check.valid) {
-      setErrorMsg(check.errors[0]);
+      return { error: check.errors[0] };
+    }
+
+    return {
+      roster: {
+        teachers: cleanedTeachers,
+        trees: cleanedTrees,
+        badgeLogoUrl:
+          normalizeAssetPath(badgeCheck.sanitized, BUNDLED_IMAGES_BY_FILENAME) ||
+          DEFAULT_BADGE_LOGO_URL,
+        seasonTitle: sanitizePlainText(seasonTitle) || 'Ceroc Christmas Party Game',
+      },
+    };
+  };
+
+  const handleExportRosterJson = () => {
+    const result = buildValidatedRoster();
+    if (!result.roster) {
+      setErrorMsg(result.error || 'Could not validate roster.');
       return;
     }
 
-    const payload = serializeRosterExport({
-      teachers: cleanedTeachers,
-      trees: cleanedTrees,
-      badgeLogoUrl:
-        normalizeAssetPath(badgeLogoUrl, BUNDLED_IMAGES_BY_FILENAME) ||
-        DEFAULT_BADGE_LOGO_URL,
-      seasonTitle: seasonTitle.trim() || 'Ceroc Christmas Party Game',
-    });
+    const payload = serializeRosterExport(result.roster);
 
     const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -280,32 +320,13 @@ export function ManageTeachersModal({
   };
 
   const handleSave = () => {
-    const cleanedTeachers = teachers.map((t) => ({
-      ...t,
-      name: t.name.trim(),
-      funFact: t.funFact?.trim() || undefined,
-      photoUrl: normalizeAssetPath(t.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
-    }));
-    const cleanedTrees = trees.map((tr) => ({
-      ...tr,
-      label: tr.label.trim() || 'Christmas tree',
-      photoUrl: normalizeAssetPath(tr.photoUrl, BUNDLED_IMAGES_BY_FILENAME),
-    }));
-
-    const check = validateRoster(cleanedTeachers, cleanedTrees);
-    if (!check.valid) {
-      setErrorMsg(check.errors[0]);
+    const result = buildValidatedRoster();
+    if (!result.roster) {
+      setErrorMsg(result.error || 'Could not validate roster.');
       return;
     }
 
-    onSave({
-      teachers: cleanedTeachers,
-      trees: cleanedTrees,
-      badgeLogoUrl:
-        normalizeAssetPath(badgeLogoUrl, BUNDLED_IMAGES_BY_FILENAME) ||
-        DEFAULT_BADGE_LOGO_URL,
-      seasonTitle: seasonTitle.trim() || 'Ceroc Christmas Party Game',
-    });
+    onSave(result.roster);
     onClose();
   };
 
@@ -324,10 +345,10 @@ export function ManageTeachersModal({
               id="manage-teachers-title"
               className="font-display text-3xl uppercase leading-none text-white"
             >
-              Manage Teachers
+              Manage Teachers &amp; Photos
             </h2>
             <p className="text-xs sm:text-sm text-neutral-300 mt-1">
-              Session-only edits: update names, photos, and pairs for this device without storing any data.
+              Session-only edits using plain text and https:// image links—no personal data is stored on any server.
             </p>
           </div>
           <button
@@ -500,7 +521,7 @@ export function ManageTeachersModal({
                               htmlFor={`teacher-url-${teacher.id}`}
                               className="block text-xs font-semibold text-neutral-300 mb-1"
                             >
-                              Portrait image URL
+                              Portrait image URL (https:// only)
                             </label>
                             <input
                               id={`teacher-url-${teacher.id}`}
@@ -512,7 +533,7 @@ export function ManageTeachersModal({
                               placeholder={
                                 teacher.photoUrl.startsWith('data:')
                                   ? 'Uploaded photo ready'
-                                  : 'Paste image URL or upload'
+                                  : 'Paste https:// image URL or upload'
                               }
                               className="w-full h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
                             />

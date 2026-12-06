@@ -19,10 +19,15 @@ export function verifyHostPasscode(input: string): boolean {
 
 export function shouldOpenHostGateFromUrl(search: string, hash: string): boolean {
   const normalizedHash = hash.trim().toLowerCase();
-  if (normalizedHash === '#host' || normalizedHash === '#staff') {
+  if (
+    normalizedHash === '#host' ||
+    normalizedHash === '#staff' ||
+    normalizedHash === '#edit-roster'
+  ) {
     return true;
   }
   const params = new URLSearchParams(search);
   const hostParam = params.get('host')?.trim().toLowerCase();
-  return hostParam === '1' || hostParam === 'true';
+  const editParam = params.get('edit')?.trim().toLowerCase();
+  return hostParam === '1' || hostParam === 'true' || editParam === 'roster';
 }

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { ResilientImage } from './components/ResilientImage';
 import { ResultsModal } from './components/ResultsModal';
+import { Snowfall } from './components/Snowfall';
 import { TeacherCard } from './components/TeacherCard';
 import { TreeCard } from './components/TreeCard';
 import { TreeLightboxModal } from './components/TreeLightboxModal';
@@ -49,6 +50,8 @@ export default function App() {
 
   // Muted-by-default Web Audio chime toggle
   const [isSoundEnabled, setIsSoundEnabled] = useState(false);
+  // Subtle falling snow background toggle
+  const [isSnowEnabled, setIsSnowEnabled] = useState(true);
 
   // Tree photo lightbox
   const [inspectedTreeId, setInspectedTreeId] = useState<string | null>(null);
@@ -373,14 +376,16 @@ export default function App() {
         : 'grid-cols-2 sm:grid-cols-3';
 
   return (
-    <div className="min-h-screen bg-[#0B0B0D] text-white flex flex-col">
+    <div className="relative min-h-screen bg-[#0B0B0D] text-white flex flex-col">
+      <Snowfall enabled={isSnowEnabled} />
+
       {/* Screen-reader live match feedback */}
       <div aria-live="polite" className="sr-only">
         {liveAnnouncement}
       </div>
 
       {/* Clean Single-Row Player Header */}
-      <header className="border-b border-white/10 bg-[#0B0B0D]">
+      <header className="relative z-10 border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
             {/* Official Ceroc logo placed cleanly against dark header surface without stretching or clipping */}
@@ -405,7 +410,22 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setIsSnowEnabled((prev) => !prev)}
+              aria-pressed={isSnowEnabled}
+              aria-label={isSnowEnabled ? 'Turn falling snow off' : 'Turn falling snow on'}
+              data-testid="snow-toggle"
+              className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold tracking-wide inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap ${
+                isSnowEnabled
+                  ? 'bg-[#16161B] border-white/20 text-neutral-200 hover:text-white hover:border-white/35'
+                  : 'bg-[#121216] border-white/10 text-neutral-400 hover:text-neutral-200 hover:border-white/25'
+              }`}
+            >
+              {isSnowEnabled ? 'SNOW: ON' : 'SNOW: OFF'}
+            </button>
+
             <button
               type="button"
               onClick={() => setIsSoundEnabled((prev) => !prev)}
@@ -441,7 +461,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-8 space-y-5">
+      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-8 space-y-5">
         {/* Mode & Progress Toolbar */}
         <section
           aria-label="Game controls"
@@ -559,7 +579,7 @@ export default function App() {
               No Pairs Ready Yet
             </h2>
             <p className="text-sm text-neutral-300">
-              Open Host controls below to add teacher and Christmas tree pairs.
+              Select Edit Roster in the footer below to add teacher and Christmas tree pairs.
             </p>
           </section>
         ) : (
@@ -663,16 +683,24 @@ export default function App() {
         )}
       </main>
 
-      {/* Discreet Footer Host Access */}
-      <footer className="border-t border-white/5 bg-[#0B0B0D]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 text-xs text-neutral-500">
-          <span>{roster.seasonTitle || 'Ceroc Christmas Party Game'}</span>
+      {/* Reassuring Privacy Footer & Discreet Builder Separation */}
+      <footer className="relative z-10 border-t border-white/5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 text-xs text-neutral-400">
+          <div className="space-y-0.5">
+            <div className="font-medium text-neutral-300">
+              {roster.seasonTitle || 'Ceroc Christmas Party Game'}
+            </div>
+            <p className="text-neutral-400 leading-relaxed">
+              No accounts or personal data are collected or stored on any server, and no ad or tracking cookies are used.
+            </p>
+          </div>
           <button
             type="button"
             onClick={handleOpenHostControls}
-            className="min-h-[36px] px-2 text-xs text-neutral-500 hover:text-neutral-300 transition-colors cursor-pointer"
+            data-testid="edit-roster-trigger"
+            className="min-h-[36px] px-2.5 self-start sm:self-center text-xs font-medium text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            {isHostUnlocked ? 'Host controls (unlocked)' : 'Host controls'}
+            {isHostUnlocked ? 'Edit Roster (unlocked)' : 'Edit Roster'}
           </button>
         </div>
       </footer>
