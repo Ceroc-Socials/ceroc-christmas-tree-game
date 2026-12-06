@@ -2,6 +2,7 @@ import { Check, Eye, RotateCcw, Share2, Trophy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { PersonalBests, RoundState } from '../game/types';
 import { buildShareSummary, PUBLIC_GAME_URL } from '../utils/shareScore';
+import { SparkleBurst } from './AmbientBackdrop';
 
 interface ResultsModalProps {
   isOpen: boolean;
@@ -97,33 +98,40 @@ export function ResultsModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-4"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#141418] border border-white/15 p-5 sm:p-6 space-y-5">
-        <div className="flex items-start justify-between gap-3">
+      <div className="relative w-full max-w-md rounded-2xl bg-[#171215] border border-[#FFD180]/30 shadow-[0_0_52px_rgba(214,51,108,0.24)] p-5 sm:p-6 space-y-5">
+        <SparkleBurst variant="finale" />
+
+        <div className="relative flex items-start justify-between gap-3">
           <div>
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#FFD180] mb-1">
+              <span aria-hidden="true" className="text-[#D6336C]">✦</span>
+              Merry Ceroc Christmas
+              <span aria-hidden="true" className="text-[#F87B03]">✦</span>
+            </p>
             {isNewBest && (
-              <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FFA956] mb-1">
+              <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FFA956] mb-1 ml-2">
                 <Trophy className="w-3.5 h-3.5 text-[#F87B03]" aria-hidden="true" />
-                New personal best
+                New best
               </p>
             )}
             <h2
               id="results-modal-title"
-              className="font-display text-4xl uppercase leading-none text-white tabular-nums"
+              className="font-display text-4xl uppercase leading-none text-white [text-shadow:0_0_18px_rgba(248,123,3,0.3)] tabular-nums"
             >
               {round.mode === 'instant'
                 ? `All ${summary.total} Matched`
                 : `You Scored ${summary.score} / ${summary.total}`}
             </h2>
-            <p className="text-sm text-neutral-300 mt-1.5">
+            <p className="text-sm text-neutral-200 mt-1.5">
               {isPerfect
-                ? 'Full house — every teacher matched first time.'
+                ? 'Showstopper! Every Ceroc teacher paired cleanly to their Christmas tree on the first try.'
                 : round.mode === 'instant'
-                  ? `${summary.score} of ${summary.total} matched first try across ${round.instantAttempts} ${
+                  ? `What a festive freestyle! ${summary.score} of ${summary.total} matched first try across ${round.instantAttempts} ${
                       round.instantAttempts === 1 ? 'guess' : 'guesses'
                     }.`
-                  : 'Every tree’s true teacher and festive clue is now unlocked on the board.'}
+                  : 'Every teacher’s Christmas tree and festive story is now unlocked below — Merry Christmas from Ceroc!'}
             </p>
           </div>
 
@@ -138,8 +146,8 @@ export function ResultsModal({
         </div>
 
         {/* Spoiler-Free Wordle-Style Emoji Summary Card */}
-        <div className="rounded-xl bg-[#0D0D11] border border-white/10 p-4 space-y-2 text-center">
-          <div className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+        <div className="rounded-xl bg-[#100D10] border border-[rgba(255,215,160,0.16)] p-4 space-y-2 text-center">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[#FFD180]">
             Spoiler-Free Score Card
           </div>
           <div
@@ -156,7 +164,7 @@ export function ResultsModal({
 
         {/* Device Personal Bests (local-only, zero PII) */}
         <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-lg bg-[#1A1A21] px-2.5 py-2.5">
+          <div className="rounded-lg bg-[#1F181B] border border-white/5 px-2.5 py-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 whitespace-nowrap">
               Best Score
             </div>
@@ -164,7 +172,7 @@ export function ResultsModal({
               {personalBests.bestScoreLabel}
             </div>
           </div>
-          <div className="rounded-lg bg-[#1A1A21] px-2.5 py-2.5">
+          <div className="rounded-lg bg-[#1F181B] border border-white/5 px-2.5 py-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 whitespace-nowrap">
               Played
             </div>
@@ -172,11 +180,11 @@ export function ResultsModal({
               {personalBests.roundsPlayed}
             </div>
           </div>
-          <div className="rounded-lg bg-[#1A1A21] px-2.5 py-2.5">
+          <div className="rounded-lg bg-[#1F181B] border border-white/5 px-2.5 py-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 whitespace-nowrap">
               {personalBests.bestPerfectGuesses !== null ? 'Best Run' : 'Full Houses'}
             </div>
-            <div className="font-display text-2xl text-[#FFA956] tabular-nums mt-0.5">
+            <div className="font-display text-2xl text-[#FFD180] tabular-nums mt-0.5">
               {personalBests.bestPerfectGuesses !== null
                 ? `${personalBests.bestPerfectGuesses} tries`
                 : personalBests.perfectRounds}

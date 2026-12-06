@@ -9,6 +9,7 @@ import {
   useState,
   type DragEvent,
 } from 'react';
+import { AmbientBackdrop, HeaderFairyLights } from './components/AmbientBackdrop';
 import { ResilientImage } from './components/ResilientImage';
 import { ResultsModal } from './components/ResultsModal';
 import { Snowfall } from './components/Snowfall';
@@ -216,6 +217,19 @@ export default function App() {
     return map;
   }, [round.shuffledTeachers]);
 
+  const { pairNumberByTreeId, pairNumberByTeacherId } = useMemo(() => {
+    const treeNums: Record<string, number> = {};
+    const teacherNums: Record<string, number> = {};
+    const source = round.mode === 'instant' ? round.instantMatches : round.endPlacements;
+    let index = 1;
+    for (const [treeId, teacherId] of Object.entries(source)) {
+      treeNums[treeId] = index;
+      teacherNums[teacherId] = index;
+      index += 1;
+    }
+    return { pairNumberByTreeId: treeNums, pairNumberByTeacherId: teacherNums };
+  }, [round.mode, round.instantMatches, round.endPlacements]);
+
   const selectedTeacher = round.selectedTeacherId
     ? teachersById[round.selectedTeacherId]
     : undefined;
@@ -376,7 +390,8 @@ export default function App() {
         : 'grid-cols-2 sm:grid-cols-3';
 
   return (
-    <div className="relative min-h-screen bg-[#0B0B0D] text-white flex flex-col">
+    <div className="relative min-h-screen bg-[#09090C] text-white flex flex-col">
+      <AmbientBackdrop />
       <Snowfall enabled={isSnowEnabled} />
 
       {/* Screen-reader live match feedback */}
@@ -384,12 +399,14 @@ export default function App() {
         {liveAnnouncement}
       </div>
 
-      {/* Clean Single-Row Player Header */}
-      <header className="relative z-10 border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-            {/* Official Ceroc logo placed cleanly against dark header surface without stretching or clipping */}
-            <div className="h-12 sm:h-14 w-auto shrink-0 flex items-center justify-center">
+      {/* Clean Single-Row Player Header with delicate fairy-light dots and warm shimmer divider */}
+      <header className="relative z-10 pt-3 sm:pt-2.5">
+        <HeaderFairyLights />
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 sm:py-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+            {/* Official Ceroc logo kept untouched with generous breathing room */}
+            <div className="h-12 sm:h-14 w-auto px-0.5 shrink-0 flex items-center justify-center">
               <ResilientImage
                 src={roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
                 alt="Ceroc logo"
@@ -401,10 +418,10 @@ export default function App() {
             </div>
 
             <div className="min-w-0">
-              <h1 className="font-display text-2xl sm:text-4xl lg:text-[40px] uppercase leading-[0.95] text-white text-balance">
+              <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] uppercase leading-[0.95] text-white text-balance [text-shadow:0_0_24px_rgba(248,123,3,0.38),0_2px_10px_rgba(255,209,128,0.18)]">
                 Match The Teacher To Their Christmas Tree
               </h1>
-              <p className="text-xs sm:text-sm text-neutral-300 mt-1">
+              <p className="text-xs sm:text-sm font-medium text-[#FFA956] mt-1">
                 Tap a teacher then tap their Christmas tree, or drag portraits on desktop.
               </p>
             </div>
@@ -419,8 +436,8 @@ export default function App() {
               data-testid="snow-toggle"
               className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold tracking-wide inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap ${
                 isSnowEnabled
-                  ? 'bg-[#16161B] border-white/20 text-neutral-200 hover:text-white hover:border-white/35'
-                  : 'bg-[#121216] border-white/10 text-neutral-400 hover:text-neutral-200 hover:border-white/25'
+                  ? 'bg-[#171316] border-[rgba(255,215,160,0.22)] text-[#FFD180] hover:text-white hover:border-[#FFD180]/50'
+                  : 'bg-[#121013] border-white/10 text-neutral-400 hover:text-neutral-200 hover:border-white/25'
               }`}
             >
               {isSnowEnabled ? 'SNOW: ON' : 'SNOW: OFF'}
@@ -434,8 +451,8 @@ export default function App() {
               data-testid="sound-toggle"
               className={`min-w-[44px] min-h-[44px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                 isSoundEnabled
-                  ? 'bg-[#1F1A15] border-[#F87B03] text-[#FFA956]'
-                  : 'bg-[#16161B] border-white/15 text-neutral-300 hover:text-white hover:border-white/30'
+                  ? 'bg-[#221814] border-[#F87B03] text-[#FFA956]'
+                  : 'bg-[#171316] border-[rgba(255,215,160,0.16)] text-neutral-300 hover:text-white hover:border-[#FFA956]/40'
               }`}
             >
               {isSoundEnabled ? (
@@ -451,12 +468,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => startNewRound(roster)}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-lg bg-white text-black hover:bg-[#FFA956] text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-lg bg-white text-black hover:bg-[#FFD180] text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-[0_0_18px_rgba(255,209,128,0.18)]"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
               Play again
             </button>
           </div>
+        </div>
+
+        {/* Crisp white divider with warm champagne-gold / orange festive shimmer underline */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="h-[1px] w-full bg-gradient-to-r from-white/15 via-white/75 to-white/15" />
+          <div className="header-gold-shimmer h-[2px] w-2/3 sm:w-1/2 mx-auto bg-gradient-to-r from-transparent via-[#FFD180]/90 via-[#F87B03]/85 to-transparent" />
         </div>
       </header>
 
@@ -465,16 +488,16 @@ export default function App() {
         {/* Mode & Progress Toolbar */}
         <section
           aria-label="Game controls"
-          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-white/10"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[rgba(255,215,160,0.14)]"
         >
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#16161B] w-fit">
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#171316] border border-[rgba(255,215,160,0.14)] w-fit">
             <button
               type="button"
               onClick={() => handleModeChange('instant')}
               aria-pressed={round.mode === 'instant'}
               className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 round.mode === 'instant'
-                  ? 'bg-[#F87B03] text-black'
+                  ? 'bg-[#F87B03] text-black font-bold shadow-[0_0_16px_rgba(248,123,3,0.35)]'
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
@@ -486,7 +509,7 @@ export default function App() {
               aria-pressed={round.mode === 'end-of-round'}
               className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 round.mode === 'end-of-round'
-                  ? 'bg-[#F87B03] text-black'
+                  ? 'bg-[#F87B03] text-black font-bold shadow-[0_0_16px_rgba(248,123,3,0.35)]'
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
@@ -496,7 +519,11 @@ export default function App() {
 
           <div className="flex items-center justify-between sm:justify-end gap-4 flex-wrap">
             <div className="flex items-center gap-3 text-sm font-semibold tabular-nums">
-              <span data-testid="progress-counter" className="text-[#FFA956]">
+              <span
+                data-testid="progress-counter"
+                className="inline-flex items-center gap-1.5 text-[#FFD180]"
+              >
+                <span aria-hidden="true" className="text-[#D6336C]">✦</span>
                 {progressText}
               </span>
               {round.mode === 'instant' && round.instantAttempts > 0 && (
@@ -518,8 +545,8 @@ export default function App() {
                 disabled={endPlacedCount < totalPairs || totalPairs === 0}
                 className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap ${
                   totalPairs > 0 && endPlacedCount === totalPairs
-                    ? 'bg-[#D6336C] hover:bg-[#b82759] text-white cursor-pointer'
-                    : 'bg-[#1D1D24] text-neutral-400 cursor-not-allowed'
+                    ? 'bg-[#D6336C] hover:bg-[#b82759] text-white cursor-pointer shadow-[0_0_20px_rgba(214,51,108,0.35)]'
+                    : 'bg-[#1D181B] text-neutral-400 border border-white/10 cursor-not-allowed'
                 }`}
               >
                 Reveal matches
@@ -534,13 +561,13 @@ export default function App() {
           <section
             aria-live="polite"
             data-testid="round-summary"
-            className="rounded-xl bg-[#16161B] border border-[#F87B03]/50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            className="rounded-xl bg-[#191316] border border-[#FFD180]/40 shadow-[0_0_28px_rgba(214,51,108,0.2)] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
             <div>
-              <h2 className="font-display text-3xl uppercase leading-none text-[#FFA956] tabular-nums">
+              <h2 className="font-display text-3xl uppercase leading-none text-[#FFD180] tabular-nums">
                 {round.mode === 'instant'
-                  ? `All ${totalPairs} Matched`
-                  : `You Scored ${round.endScore?.score ?? 0} / ${totalPairs}`}
+                  ? `✦ All ${totalPairs} Matched`
+                  : `✦ You Scored ${round.endScore?.score ?? 0} / ${totalPairs}`}
               </h2>
               <p className="text-sm text-neutral-200 mt-1 tabular-nums">
                 {round.mode === 'instant'
@@ -548,7 +575,7 @@ export default function App() {
                       round.instantAttempts === 1 ? 'guess' : 'guesses'
                     }.`
                   : round.endScore?.score === totalPairs
-                    ? 'Full house — every teacher matched to their tree.'
+                    ? 'Full house — every teacher matched to their Christmas tree.'
                     : 'Every tree’s true teacher and festive clue is unlocked below.'}
               </p>
             </div>
@@ -565,7 +592,7 @@ export default function App() {
                 type="button"
                 onClick={() => startNewRound(roster)}
                 data-start="true"
-                className="px-5 py-2.5 min-h-[44px] rounded-lg bg-white hover:bg-[#FFA956] text-black text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+                className="px-5 py-2.5 min-h-[44px] rounded-lg bg-white hover:bg-[#FFD180] text-black text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
                 Play again
               </button>
@@ -615,6 +642,7 @@ export default function App() {
                         ? placedTreeByTeacherId[teacher.id]
                         : undefined
                     }
+                    pairNumber={pairNumberByTeacherId[teacher.id]}
                     onSelect={handleSelectTeacher}
                     onDragStart={handleDragStart}
                     onDragEnd={handleDragEnd}
@@ -632,7 +660,7 @@ export default function App() {
                 >
                   Christmas Trees
                 </h2>
-                <span className="text-xs text-neutral-400 text-right truncate">
+                <span className="text-xs text-[#FFA956]/85 text-right truncate">
                   {round.mode === 'end-of-round' &&
                   !round.endScore &&
                   endPlacedCount < totalPairs
@@ -659,6 +687,7 @@ export default function App() {
                         placedTeacherId ? teachersById[placedTeacherId] : undefined
                       }
                       correctTeacher={correctTeacherByTreeId[tree.id]}
+                      pairNumber={pairNumberByTreeId[tree.id]}
                       wrongFeedback={round.wrongFeedbackByTree[tree.id]}
                       endOfRoundCorrect={round.endScore?.resultsByTreeId[tree.id]}
                       isChecked={isEndChecked}
@@ -684,7 +713,7 @@ export default function App() {
       </main>
 
       {/* Reassuring Privacy Footer & Discreet Builder Separation */}
-      <footer className="relative z-10 border-t border-white/5">
+      <footer className="relative z-10 border-t border-[rgba(255,215,160,0.1)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 text-xs text-neutral-400">
           <div className="space-y-0.5">
             <div className="font-medium text-neutral-300">
@@ -705,14 +734,14 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Mobile One-Thumb Sticky Placing Prompt (compact, <= 15% viewport cap) */}
+      {/* Mobile One-Thumb Sticky Placing Prompt (no backdrop-blur for smooth mobile performance) */}
       {selectedTeacher && (
         <div
           data-testid="mobile-placing-bar"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#16161B]/95 backdrop-blur-sm border-t-2 border-[#F87B03] px-4 py-2.5 flex items-center justify-between gap-3"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#171215] border-t-2 border-[#D6336C] shadow-[0_-6px_24px_rgba(0,0,0,0.6)] px-4 py-2.5 flex items-center justify-between gap-3"
         >
           <p className="text-xs leading-snug font-semibold text-white">
-            Placing: <span className="text-[#FFA956]">{selectedTeacher.name}</span> — tap a tree or tap again to cancel
+            Placing: <span className="text-[#FFD180]">{selectedTeacher.name}</span> — tap a tree or tap again to cancel
           </p>
           <button
             type="button"

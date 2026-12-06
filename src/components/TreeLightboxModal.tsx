@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { TreeEntry } from '../game/types';
+import { formatFestiveTreeLabel } from '../utils/assetPaths';
 import { ResilientImage } from './ResilientImage';
 
 interface TreeLightboxModalProps {
@@ -74,7 +75,7 @@ export function TreeLightboxModal({
       aria-modal="true"
       aria-labelledby="lightbox-tree-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col p-3 sm:p-6"
+      className="fixed inset-0 z-50 bg-black/92 flex flex-col p-3 sm:p-6"
     >
       {/* Top Toolbar */}
       <div
@@ -84,9 +85,12 @@ export function TreeLightboxModal({
         <div className="min-w-0">
           <h2
             id="lightbox-tree-title"
-            className="font-display text-2xl sm:text-3xl uppercase leading-none text-white truncate"
+            className="font-display text-2xl sm:text-3xl uppercase leading-none text-white truncate flex items-center gap-1.5"
           >
-            {activeTree.label}
+            <span aria-hidden="true" className="text-[#FFD180] text-base leading-none">
+              ✦
+            </span>
+            <span className="truncate">{formatFestiveTreeLabel(activeTree.label)}</span>
           </h2>
           <p className="text-xs text-neutral-300 mt-0.5 tabular-nums">
             {activeIndex + 1} of {trees.length} · Tap photo to{' '}

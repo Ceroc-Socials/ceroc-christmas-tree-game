@@ -15,6 +15,7 @@ import {
 } from './matchLogic';
 import { RosterConfig, TeacherEntry, TreeEntry } from './types';
 import {
+  formatFestiveTreeLabel,
   isSafeImageUrl,
   normalizeAssetPath,
   sanitizePlainText,
@@ -351,4 +352,11 @@ test('host gate verifies passcode and URL triggers accurately', () => {
   assert.equal(shouldOpenHostGateFromUrl('', '#staff'), true);
   assert.equal(shouldOpenHostGateFromUrl('', '#edit-roster'), true);
   assert.equal(shouldOpenHostGateFromUrl('', ''), false);
+});
+
+test('formatFestiveTreeLabel converts generic Tree N labels and preserves custom labels', () => {
+  assert.equal(formatFestiveTreeLabel('Tree 1'), 'Festive Tree #1');
+  assert.equal(formatFestiveTreeLabel('tree 12'), 'Festive Tree #12');
+  assert.equal(formatFestiveTreeLabel('Hallway Pine'), 'Hallway Pine');
+  assert.equal(formatFestiveTreeLabel(''), 'Festive Tree');
 });

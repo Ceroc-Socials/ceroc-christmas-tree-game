@@ -18,6 +18,19 @@ export function getBaseUrl(): string {
 export const DEFAULT_BADGE_LOGO_URL = `${getBaseUrl()}ceroc-logo.png`;
 
 /**
+ * Formats generic labels like "Tree 1" into festive display titles ("Festive Tree #1")
+ * while keeping internal IDs and custom host labels untouched.
+ */
+export function formatFestiveTreeLabel(label: string): string {
+  const clean = sanitizePlainText(label);
+  const match = /^tree\s+(\d+)$/i.exec(clean);
+  if (match) {
+    return `Festive Tree #${match[1]}`;
+  }
+  return clean || 'Festive Tree';
+}
+
+/**
  * Strips invisible ASCII control characters while preserving normal printable text.
  */
 export function sanitizePlainText(value: string): string {

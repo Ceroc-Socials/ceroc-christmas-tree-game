@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import type { DragEvent } from 'react';
 import { TeacherEntry } from '../game/types';
+import { formatFestiveTreeLabel } from '../utils/assetPaths';
 import { ResilientImage } from './ResilientImage';
 
 interface TeacherCardProps {
@@ -8,6 +9,7 @@ interface TeacherCardProps {
   isSelected: boolean;
   isMatched: boolean;
   placedTreeLabel?: string;
+  pairNumber?: number;
   onSelect: (teacherId: string) => void;
   onDragStart: (e: DragEvent<HTMLButtonElement>, teacherId: string) => void;
   onDragEnd: () => void;
@@ -18,17 +20,24 @@ export function TeacherCard({
   isSelected,
   isMatched,
   placedTreeLabel,
+  pairNumber,
   onSelect,
   onDragStart,
   onDragEnd,
 }: TeacherCardProps) {
+  const displayPlacedTree = placedTreeLabel
+    ? formatFestiveTreeLabel(placedTreeLabel)
+    : undefined;
+
   const statusText = isMatched
     ? 'Matched'
     : isSelected
       ? 'Selected'
-      : placedTreeLabel
-        ? `On ${placedTreeLabel}`
+      : displayPlacedTree
+        ? `On ${displayPlacedTree}`
         : null;
+
+  const badgeIsBerry = (pairNumber ?? 1) % 2 === 1;
 
   return (
     <button
@@ -49,15 +58,15 @@ export function TeacherCard({
               : `Select ${teacher.name} to match with a Christmas tree`
       }
       data-testid={`teacher-card-${teacher.id}`}
-      className={`group relative flex flex-col text-left rounded-xl overflow-hidden transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87B03] ${
+      className={`group relative flex flex-col text-left rounded-xl overflow-hidden transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87B03] border ${
         isMatched
-          ? 'bg-[#141418] opacity-55 cursor-default'
+          ? 'bg-[#151114] border-[#FFD180]/25 opacity-60 cursor-default'
           : isSelected
-            ? 'bg-[#211A14] ring-2 ring-[#F87B03] -translate-y-0.5 cursor-pointer'
-            : 'bg-[#16161B] hover:bg-[#1E1E25] hover:-translate-y-0.5 cursor-grab active:cursor-grabbing'
+            ? 'bg-[#22171A] border-[#FFD180]/60 ring-2 ring-[#D6336C] shadow-[0_0_24px_rgba(214,51,108,0.34)] -translate-y-0.5 cursor-pointer'
+            : 'bg-[#171316] border-[rgba(255,215,160,0.14)] hover:bg-[#1E171B] hover:border-[#F87B03]/60 hover:shadow-[0_0_20px_rgba(248,123,3,0.18)] hover:-translate-y-0.5 cursor-grab active:cursor-grabbing'
       }`}
     >
-      <div className="relative w-full aspect-[4/4.2] sm:aspect-[4/4.5] bg-[#101014] overflow-hidden">
+      <div className="relative w-full aspect-[4/4.2] sm:aspect-[4/4.5] bg-[#131012] overflow-hidden">
         <ResilientImage
           src={teacher.photoUrl}
           alt={teacher.name}
@@ -66,10 +75,34 @@ export function TeacherCard({
             !isMatched ? 'group-hover:scale-[1.03]' : ''
           }`}
         />
+
+        {/* Subtle warm vignette so studio portraits blend harmoniously with cosy tree cards */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#171316] via-[#171316]/20 to-transparent opacity-90"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#F87B03]/8 via-transparent to-[#D6336C]/8 mix-blend-screen"
+        />
+
+        {/* Numbered festive pill badge for matched or placed pairs */}
+        {pairNumber !== undefined && (isMatched || placedTreeLabel) && (
+          <span
+            className={`absolute top-2 left-2 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-sm ${
+              badgeIsBerry
+                ? 'bg-[#D6336C] text-white'
+                : 'bg-[#F87B03] text-black'
+            }`}
+          >
+            #{pairNumber}
+          </span>
+        )}
+
         {isMatched && (
           <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white bg-black/80 px-2.5 py-1 rounded-md">
-              <Check className="w-3.5 h-3.5 text-[#F87B03]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white bg-[#171215]/90 border border-[#FFD180]/40 px-2.5 py-1 rounded-full">
+              <Check className="w-3.5 h-3.5 text-[#FFD180]" aria-hidden="true" />
               Matched
             </span>
           </div>
@@ -84,10 +117,10 @@ export function TeacherCard({
           <span
             className={`text-[11px] font-semibold tracking-wide truncate ${
               isSelected
-                ? 'text-[#FFA956]'
+                ? 'text-[#FF8BB4]'
                 : isMatched
-                  ? 'text-[#FFA956]'
-                  : 'text-neutral-300'
+                  ? 'text-[#FFD180]'
+                  : 'text-[#FFA956]'
             }`}
           >
             {statusText}

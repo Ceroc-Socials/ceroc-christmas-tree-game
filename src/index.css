@@ -6,12 +6,13 @@
   --color-ceroc-orange: #F87B03;
   --color-ceroc-orange-light: #FFA956;
   --color-ceroc-pink: #D6336C;
+  --color-ceroc-gold: #FFD180;
 }
 
 @layer base {
   html {
     font-family: "Montserrat", sans-serif;
-    background-color: #0b0b0d;
+    background-color: #09090c;
     color: #ffffff;
   }
 
@@ -59,6 +60,57 @@
   will-change: transform;
 }
 
+@keyframes fairy-twinkle {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateX(-50%) scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1.2);
+  }
+}
+
+.fairy-light-dot {
+  animation-name: fairy-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes sparkle-burst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.4);
+  }
+  35% {
+    opacity: 1;
+    transform: translate3d(calc(var(--burst-x, 40px) * 0.65), calc(var(--burst-y, -40px) * 0.65), 0) scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--burst-x, 40px), var(--burst-y, -40px), 0) scale(0.2);
+  }
+}
+
+.sparkle-burst-dot {
+  animation: sparkle-burst 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes shimmer-sweep {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.header-gold-shimmer {
+  animation: shimmer-sweep 4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-shake {
     animation: none;
@@ -67,5 +119,19 @@
   .snowflake-particle {
     animation: none;
     display: none;
+  }
+
+  .fairy-light-dot {
+    animation: none;
+    opacity: 0.8;
+  }
+
+  .sparkle-burst-dot {
+    animation: none;
+    display: none;
+  }
+
+  .header-gold-shimmer {
+    animation: none;
   }
 }
