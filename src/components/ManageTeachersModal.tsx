@@ -1,5 +1,19 @@
-import { Download, Lock, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
-import { useEffect, useState, type ChangeEvent } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  Loader2,
+  Lock,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   assignTreeWithSwap,
   parseRosterImport,
@@ -17,7 +31,17 @@ import {
   sanitizePlainText,
   validateCustomImageUrl,
 } from '../utils/assetPaths';
-import { readImageFileAsDataUrl } from '../utils/imageUpload';
+import {
+  GITHUB_ACTIONS_URL,
+  publishRosterToGitHub,
+  type PublishResult,
+} from '../utils/githubPublish';
+import {
+  DEFAULT_JPEG_QUALITY,
+  DEFAULT_MAX_IMAGE_DIMENSION,
+  estimateDataUrlBytes,
+  readImageFileAsDataUrl,
+} from '../utils/imageUpload';
 import { ResilientImage } from './ResilientImage';
 
 interface ManageTeachersModalProps {
@@ -29,6 +53,17 @@ interface ManageTeachersModalProps {
 }
 
 type ModalTab = 'teachers' | 'trees';
+
+const ACCEPTED_PHOTO_TYPES =
+  '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
+
+function formatImageSizeLabel(url: string): string | null {
+  if (!url.startsWith('data:image/')) return null;
+  const bytes = estimateDataUrlBytes(url);
+  if (bytes <= 0) return 'Uploaded photo ready';
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  return `Compressed photo ready (${kb} KB)`;
+}
 
 export function ManageTeachersModal({
   isOpen,
@@ -45,8 +80,17 @@ export function ManageTeachersModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  // Ephemeral GitHub Fine-Grained PAT held strictly in component memory (never stored or logged)
+  const [githubToken, setGithubToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [publishProgress, setPublishProgress] = useState<string | null>(null);
+  const [publishResult, setPublishResult] = useState<PublishResult | null>(null);
+
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setTeachers(roster.teachers.map((t) => ({ ...t })));
       setTrees(roster.trees.map((tr) => ({ ...tr })));
       setBadgeLogoUrl(roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
@@ -54,17 +98,27 @@ export function ManageTeachersModal({
       setErrorMsg(null);
       setStatusMsg(null);
       setActiveTab('teachers');
+      setPublishProgress(null);
+      setPublishResult(null);
+    } else if (!isOpen && wasOpenRef.current) {
+      // Wipe token from temporary memory whenever modal closes
+      setGithubToken('');
+      setShowToken(false);
+      setIsPublishing(false);
+      setPublishProgress(null);
+      setPublishResult(null);
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, roster]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isPublishing) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, isPublishing, onClose]);
 
   if (!isOpen) return null;
 
@@ -77,11 +131,13 @@ export function ManageTeachersModal({
       prev.map((t) => (t.id === teacherId ? { ...t, [field]: value } : t)),
     );
     setErrorMsg(null);
+    setPublishResult(null);
   };
 
   const handleAssignTree = (teacherId: string, newTreeId: string) => {
     setTeachers((prev) => assignTreeWithSwap(prev, teacherId, newTreeId));
     setErrorMsg(null);
+    setPublishResult(null);
   };
 
   const handleTeacherPhotoUpload = async (
@@ -89,12 +145,18 @@ export function ManageTeachersModal({
     e: ChangeEvent<HTMLInputElement>,
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, { maxDimension: 900 });
+      const dataUrl = await readImageFileAsDataUrl(file, {
+        maxDimension: DEFAULT_MAX_IMAGE_DIMENSION,
+        quality: DEFAULT_JPEG_QUALITY,
+      });
       handleTeacherField(teacherId, 'photoUrl', dataUrl);
+      const kb = Math.max(1, Math.round(estimateDataUrlBytes(dataUrl) / 1024));
+      setStatusMsg(`Teacher portrait resized & compressed (${kb} KB).`);
     } catch {
-      setErrorMsg('Could not read that teacher photo. Try a different image.');
+      setErrorMsg('Could not process that teacher photo. Try a .jpg, .png, or .webp image.');
     }
   };
 
@@ -107,6 +169,7 @@ export function ManageTeachersModal({
       prev.map((tr) => (tr.id === treeId ? { ...tr, [field]: value } : tr)),
     );
     setErrorMsg(null);
+    setPublishResult(null);
   };
 
   const handleTreePhotoUpload = async (
@@ -114,17 +177,24 @@ export function ManageTeachersModal({
     e: ChangeEvent<HTMLInputElement>,
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, { maxDimension: 900 });
+      const dataUrl = await readImageFileAsDataUrl(file, {
+        maxDimension: DEFAULT_MAX_IMAGE_DIMENSION,
+        quality: DEFAULT_JPEG_QUALITY,
+      });
       handleTreeField(treeId, 'photoUrl', dataUrl);
+      const kb = Math.max(1, Math.round(estimateDataUrlBytes(dataUrl) / 1024));
+      setStatusMsg(`Christmas tree photo resized & compressed (${kb} KB).`);
     } catch {
-      setErrorMsg('Could not read that tree photo. Try a different image.');
+      setErrorMsg('Could not process that tree photo. Try a .jpg, .png, or .webp image.');
     }
   };
 
   const handleBadgeUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     try {
       const dataUrl = await readImageFileAsDataUrl(file, {
@@ -132,6 +202,7 @@ export function ManageTeachersModal({
         preserveTransparency: true,
       });
       setBadgeLogoUrl(dataUrl);
+      setPublishResult(null);
     } catch {
       setErrorMsg('Could not load that logo image.');
     }
@@ -162,6 +233,7 @@ export function ManageTeachersModal({
       },
     ]);
     setErrorMsg(null);
+    setPublishResult(null);
   };
 
   const handleRemoveTeacher = (teacherId: string) => {
@@ -179,6 +251,7 @@ export function ManageTeachersModal({
       }
     }
     setErrorMsg(null);
+    setPublishResult(null);
   };
 
   const handleAddTree = () => {
@@ -191,6 +264,7 @@ export function ManageTeachersModal({
         photoUrl: '',
       },
     ]);
+    setPublishResult(null);
   };
 
   const handleRemoveTree = (treeId: string) => {
@@ -207,6 +281,7 @@ export function ManageTeachersModal({
     }
     setTrees((prev) => prev.filter((tr) => tr.id !== treeId));
     setErrorMsg(null);
+    setPublishResult(null);
   };
 
   const handleResetToDefault = () => {
@@ -216,7 +291,8 @@ export function ManageTeachersModal({
     setBadgeLogoUrl(sample.badgeLogoUrl);
     setSeasonTitle(sample.seasonTitle || 'Ceroc Christmas Party Game');
     setErrorMsg(null);
-    setStatusMsg('Restored default 6-pair Ceroc Christmas lineup.');
+    setPublishResult(null);
+    setStatusMsg(`Restored published Ceroc lineup (${sample.teachers.length} pairs).`);
   };
 
   const buildValidatedRoster = (): { roster?: RosterConfig; error?: string } => {
@@ -311,8 +387,9 @@ export function ManageTeachersModal({
       setBadgeLogoUrl(result.roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
       setSeasonTitle(result.roster.seasonTitle || 'Ceroc Christmas Party Game');
       setErrorMsg(null);
+      setPublishResult(null);
       setStatusMsg(
-        `Imported ${result.roster.teachers.length} teacher & tree pairs. Click Save & play to apply.`,
+        `Imported ${result.roster.teachers.length} teacher & tree pairs. Click Save & play or Publish Live to Site.`,
       );
     } catch {
       setErrorMsg('Could not read the selected roster JSON file.');
@@ -330,14 +407,50 @@ export function ManageTeachersModal({
     onClose();
   };
 
+  const handlePublishLive = async () => {
+    const validated = buildValidatedRoster();
+    if (!validated.roster) {
+      setErrorMsg(validated.error || 'Could not validate roster.');
+      return;
+    }
+
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setPublishResult(null);
+    setIsPublishing(true);
+    setPublishProgress('Preparing lineup…');
+
+    try {
+      const result = await publishRosterToGitHub({
+        roster: validated.roster,
+        token: githubToken,
+        bundledImagesByFilename: BUNDLED_IMAGES_BY_FILENAME,
+        onProgress: (msg) => setPublishProgress(msg),
+      });
+      setPublishResult(result);
+      setPublishProgress(null);
+      // Apply the updated lineup locally right away so the host can preview immediately
+      onSave(validated.roster);
+    } catch (err) {
+      setPublishProgress(null);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not publish changes to GitHub. Check your token and try again.',
+      );
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="manage-teachers-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-6"
     >
-      <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-[#141418] border border-white/15 overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-[#141216] border border-[rgba(255,215,160,0.2)] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10">
           <div>
@@ -348,21 +461,22 @@ export function ManageTeachersModal({
               Manage Teachers &amp; Photos
             </h2>
             <p className="text-xs sm:text-sm text-neutral-300 mt-1">
-              Session-only edits using plain text and https:// image links—no personal data is stored on any server.
+              Edit pairs, resize photos automatically, test locally, or publish live to GitHub Pages.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
+            disabled={isPublishing}
             aria-label="Close manage teachers"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-40"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Sub-navigation tabs */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-white/10 bg-[#101014] flex-wrap">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-white/10 bg-[#100F13] flex-wrap">
           <div className="flex items-center gap-1 p-1 bg-black/60 rounded-lg">
             <button
               type="button"
@@ -384,7 +498,7 @@ export function ManageTeachersModal({
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              Trees &amp; Ceroc Badge ({trees.length})
+              Trees, Backup &amp; Badge ({trees.length})
             </button>
           </div>
 
@@ -392,15 +506,17 @@ export function ManageTeachersModal({
             <button
               type="button"
               onClick={handleResetToDefault}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-[#FFA956] px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+              disabled={isPublishing}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-[#FFA956] px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Reset to default
+              Reset to published
             </button>
             <button
               type="button"
               onClick={onLockHost}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-white px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+              disabled={isPublishing}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-white px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40"
             >
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
               Lock host view
@@ -431,12 +547,14 @@ export function ManageTeachersModal({
             <>
               <div className="flex items-center justify-between gap-4 flex-wrap">
                 <p className="text-xs sm:text-sm text-neutral-300">
-                  Portraits use top-aligned framing so faces and heads are never clipped.
+                  Supports 3 to 15+ pairs. Uploaded photos auto-resize to max 800px (&lt; 90 KB JPEG).
                 </p>
                 <button
                   type="button"
                   onClick={handleAddTeacherPair}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                  disabled={isPublishing}
+                  data-testid="add-pair-btn"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
                   Add pair
@@ -446,19 +564,37 @@ export function ManageTeachersModal({
               <div className="space-y-4">
                 {teachers.map((teacher, index) => {
                   const assignedTree = trees.find((tr) => tr.id === teacher.assignedTreeId);
+                  const teacherSizeLabel = formatImageSizeLabel(teacher.photoUrl);
+                  const treeSizeLabel = assignedTree
+                    ? formatImageSizeLabel(assignedTree.photoUrl)
+                    : null;
+
                   return (
                     <div
                       key={teacher.id}
-                      className="rounded-xl bg-[#1A1A20] border border-white/10 p-4 grid grid-cols-1 md:grid-cols-[96px_1fr_96px] gap-4 items-start"
+                      data-testid={`manage-pair-${index}`}
+                      className="rounded-xl bg-[#1A181D] border border-[rgba(255,215,160,0.12)] p-4 grid grid-cols-1 md:grid-cols-[96px_1fr_96px] gap-4 items-start"
                     >
-                      {/* Teacher Portrait Preview */}
-                      <div className="w-24 h-28 rounded-lg overflow-hidden bg-black mx-auto md:mx-0 shrink-0">
-                        <ResilientImage
-                          src={teacher.photoUrl}
-                          alt={teacher.name || `Teacher ${index + 1}`}
-                          fallbackLabel={teacher.name || `Teacher ${index + 1}`}
-                          className="w-full h-full object-cover object-top"
-                        />
+                      {/* Teacher & Tree Previews (both visible on mobile; split left/right on desktop) */}
+                      <div className="flex items-center justify-center gap-3 md:contents">
+                        <div className="w-24 h-28 rounded-lg overflow-hidden bg-black border border-white/10 shrink-0">
+                          <ResilientImage
+                            src={teacher.photoUrl}
+                            alt={teacher.name || `Teacher ${index + 1}`}
+                            fallbackLabel={teacher.name || `Teacher ${index + 1}`}
+                            className="w-full h-full object-cover object-top"
+                          />
+                        </div>
+                        {assignedTree && (
+                          <div className="md:hidden w-24 h-28 rounded-lg overflow-hidden bg-black border border-white/10 shrink-0">
+                            <ResilientImage
+                              src={assignedTree.photoUrl}
+                              alt={assignedTree.label}
+                              fallbackLabel={assignedTree.label}
+                              className="w-full h-full object-cover object-center"
+                            />
+                          </div>
+                        )}
                       </div>
 
                       {/* Inputs */}
@@ -521,7 +657,7 @@ export function ManageTeachersModal({
                               htmlFor={`teacher-url-${teacher.id}`}
                               className="block text-xs font-semibold text-neutral-300 mb-1"
                             >
-                              Portrait image URL (https:// only)
+                              Teacher photo (https:// URL or upload)
                             </label>
                             <input
                               id={`teacher-url-${teacher.id}`}
@@ -531,9 +667,7 @@ export function ManageTeachersModal({
                                 handleTeacherField(teacher.id, 'photoUrl', e.target.value)
                               }
                               placeholder={
-                                teacher.photoUrl.startsWith('data:')
-                                  ? 'Uploaded photo ready'
-                                  : 'Paste https:// image URL or upload'
+                                teacherSizeLabel || 'Paste https:// image URL or upload'
                               }
                               className="w-full h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
                             />
@@ -545,7 +679,7 @@ export function ManageTeachersModal({
                               Upload portrait
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept={ACCEPTED_PHOTO_TYPES}
                                 onChange={(e) => handleTeacherPhotoUpload(teacher.id, e)}
                                 className="sr-only"
                               />
@@ -553,13 +687,71 @@ export function ManageTeachersModal({
                             <button
                               type="button"
                               onClick={() => handleRemoveTeacher(teacher.id)}
+                              disabled={isPublishing}
                               aria-label={`Remove ${teacher.name || 'teacher'}`}
-                              className="h-10 w-10 flex items-center justify-center rounded-lg bg-white/5 hover:bg-[#D6336C]/25 text-neutral-300 hover:text-white transition-colors cursor-pointer shrink-0"
+                              className="h-10 w-10 flex items-center justify-center rounded-lg bg-white/5 hover:bg-[#D6336C]/25 text-neutral-300 hover:text-white transition-colors cursor-pointer shrink-0 disabled:opacity-40"
                             >
                               <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
                           </div>
                         </div>
+
+                        {assignedTree && (
+                          <div className="pt-2.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-[150px_1fr_auto] gap-2.5 items-end">
+                            <div>
+                              <label
+                                htmlFor={`pair-tree-label-${assignedTree.id}`}
+                                className="block text-[11px] font-semibold text-neutral-300 mb-1"
+                              >
+                                Tree label
+                              </label>
+                              <input
+                                id={`pair-tree-label-${assignedTree.id}`}
+                                type="text"
+                                value={assignedTree.label}
+                                onChange={(e) =>
+                                  handleTreeField(assignedTree.id, 'label', e.target.value)
+                                }
+                                placeholder="e.g. Tree 1"
+                                className="w-full h-9 px-2.5 rounded-md bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor={`pair-tree-url-${assignedTree.id}`}
+                                className="block text-[11px] font-semibold text-neutral-300 mb-1"
+                              >
+                                Tree photo (https:// URL or upload)
+                              </label>
+                              <input
+                                id={`pair-tree-url-${assignedTree.id}`}
+                                type="url"
+                                value={
+                                  assignedTree.photoUrl.startsWith('data:')
+                                    ? ''
+                                    : assignedTree.photoUrl
+                                }
+                                onChange={(e) =>
+                                  handleTreeField(assignedTree.id, 'photoUrl', e.target.value)
+                                }
+                                placeholder={
+                                  treeSizeLabel || 'Paste https:// URL or upload'
+                                }
+                                className="w-full h-9 px-2.5 rounded-md bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
+                              />
+                            </div>
+                            <label className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors whitespace-nowrap">
+                              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                              Upload tree
+                              <input
+                                type="file"
+                                accept={ACCEPTED_PHOTO_TYPES}
+                                onChange={(e) => handleTreePhotoUpload(assignedTree.id, e)}
+                                className="sr-only"
+                              />
+                            </label>
+                          </div>
+                        )}
 
                         <div>
                           <label
@@ -579,49 +771,10 @@ export function ManageTeachersModal({
                             className="w-full h-9 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
                           />
                         </div>
-
-                        {assignedTree && (
-                          <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs text-neutral-300">
-                              Matched tree photo:{' '}
-                              <strong className="text-[#FFA956]">{assignedTree.label}</strong>
-                            </span>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <input
-                                aria-label={`Tree URL for ${assignedTree.label}`}
-                                type="url"
-                                value={
-                                  assignedTree.photoUrl.startsWith('data:')
-                                    ? ''
-                                    : assignedTree.photoUrl
-                                }
-                                onChange={(e) =>
-                                  handleTreeField(assignedTree.id, 'photoUrl', e.target.value)
-                                }
-                                placeholder={
-                                  assignedTree.photoUrl.startsWith('data:')
-                                    ? 'Uploaded tree photo ready'
-                                    : 'Tree image URL'
-                                }
-                                className="h-8 w-44 px-2.5 rounded-md bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
-                              />
-                              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors">
-                                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                                Upload tree
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  onChange={(e) => handleTreePhotoUpload(assignedTree.id, e)}
-                                  className="sr-only"
-                                />
-                              </label>
-                            </div>
-                          </div>
-                        )}
                       </div>
 
-                      {/* Assigned Tree Thumbnail */}
-                      <div className="hidden md:block w-24 h-28 rounded-lg overflow-hidden bg-black shrink-0">
+                      {/* Desktop Assigned Tree Thumbnail */}
+                      <div className="hidden md:block w-24 h-28 rounded-lg overflow-hidden bg-black border border-white/10 shrink-0">
                         {assignedTree ? (
                           <ResilientImage
                             src={assignedTree.photoUrl}
@@ -639,7 +792,7 @@ export function ManageTeachersModal({
           ) : (
             <div className="space-y-6">
               {/* Season & Backup Tools (Host Longevity) */}
-              <div className="rounded-xl bg-[#1A1A20] border border-white/10 p-4 space-y-3">
+              <div className="rounded-xl bg-[#1A181D] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display text-2xl uppercase text-white">
@@ -689,7 +842,7 @@ export function ManageTeachersModal({
               </div>
 
               {/* Header Ceroc Logo Section */}
-              <div className="rounded-xl bg-[#1A1A20] border border-white/10 p-4 space-y-3">
+              <div className="rounded-xl bg-[#1A181D] border border-white/10 p-4 space-y-3">
                 <h3 className="font-display text-2xl uppercase text-white">
                   Header Ceroc Logo
                 </h3>
@@ -729,7 +882,7 @@ export function ManageTeachersModal({
                         Upload logo
                         <input
                           type="file"
-                          accept="image/*"
+                          accept={ACCEPTED_PHOTO_TYPES}
                           onChange={handleBadgeUpload}
                           className="sr-only"
                         />
@@ -767,10 +920,11 @@ export function ManageTeachersModal({
                     const assignedTeacher = teachers.find(
                       (t) => t.assignedTreeId === tree.id,
                     );
+                    const treeSizeLabel = formatImageSizeLabel(tree.photoUrl);
                     return (
                       <div
                         key={tree.id}
-                        className="rounded-xl bg-[#1A1A20] border border-white/10 p-3.5 flex gap-3.5 items-start"
+                        className="rounded-xl bg-[#1A181D] border border-white/10 p-3.5 flex gap-3.5 items-start"
                       >
                         <div className="w-20 h-24 rounded-lg overflow-hidden bg-black shrink-0">
                           <ResilientImage
@@ -812,11 +966,7 @@ export function ManageTeachersModal({
                               onChange={(e) =>
                                 handleTreeField(tree.id, 'photoUrl', e.target.value)
                               }
-                              placeholder={
-                                tree.photoUrl.startsWith('data:')
-                                  ? 'Uploaded photo ready'
-                                  : 'Paste URL or upload'
-                              }
+                              placeholder={treeSizeLabel || 'Paste URL or upload'}
                               className="w-full h-9 px-2.5 rounded-lg bg-[#0E0E12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#F87B03]"
                             />
                           </div>
@@ -831,7 +981,7 @@ export function ManageTeachersModal({
                               Upload
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept={ACCEPTED_PHOTO_TYPES}
                                 onChange={(e) => handleTreePhotoUpload(tree.id, e)}
                                 className="sr-only"
                               />
@@ -853,24 +1003,170 @@ export function ManageTeachersModal({
               </div>
             </div>
           )}
+
+          {/* Publish Live to Everyone (Atomic GitHub Commit) */}
+          <section
+            aria-labelledby="publish-live-heading"
+            data-testid="publish-live-section"
+            className="rounded-xl bg-[#1A1418] border border-[#F87B03]/35 p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h3
+                  id="publish-live-heading"
+                  className="font-display text-2xl uppercase text-white flex items-center gap-2"
+                >
+                  <Globe className="w-5 h-5 text-[#F87B03]" aria-hidden="true" />
+                  Publish Live to Everyone
+                </h3>
+                <p className="text-xs text-neutral-300 mt-1 leading-relaxed">
+                  Saves all {teachers.length} teacher &amp; tree pairs and compressed photos directly
+                  to <span className="text-[#FFD180]">glowsocial-uk/ceroc-christmas-tree-game</span>{' '}
+                  (<code className="text-neutral-200">main</code>) in one atomic commit. GitHub Pages
+                  updates live for every player in ~1–2 minutes.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
+              <div>
+                <label
+                  htmlFor="github-pat-input"
+                  className="block text-xs font-semibold text-neutral-200 mb-1"
+                >
+                  GitHub Fine-Grained Personal Access Token
+                </label>
+                <div className="relative">
+                  <input
+                    id="github-pat-input"
+                    data-testid="github-token-input"
+                    type={showToken ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={githubToken}
+                    onChange={(e) => setGithubToken(e.target.value)}
+                    placeholder="github_pat_... (Contents: Read & write on this repo)"
+                    disabled={isPublishing}
+                    className="w-full h-11 pl-3 pr-10 rounded-lg bg-[#0D0C10] border border-white/15 text-xs sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-[#F87B03] disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((prev) => !prev)}
+                    aria-label={showToken ? 'Hide GitHub token' : 'Show GitHub token'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-md flex items-center justify-center text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    {showToken ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] text-neutral-400 mt-1">
+                  Held strictly in temporary memory while this window is open—never stored in cookies or browser storage.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePublishLive}
+                disabled={isPublishing}
+                data-testid="publish-live-btn"
+                className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-lg bg-[#F87B03] hover:bg-[#FFA956] text-black font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed sm:mb-5"
+              >
+                {isPublishing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    Publishing…
+                  </>
+                ) : (
+                  <>
+                    <Globe className="w-4 h-4" aria-hidden="true" />
+                    Publish Live to Site
+                  </>
+                )}
+              </button>
+            </div>
+
+            {publishProgress && (
+              <div
+                role="status"
+                className="flex items-center gap-2 text-xs font-medium text-[#FFD180] bg-black/40 border border-[#F87B03]/30 rounded-lg px-3 py-2"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                <span>{publishProgress}</span>
+              </div>
+            )}
+
+            {publishResult && (
+              <div
+                role="status"
+                data-testid="publish-success-banner"
+                className="rounded-lg bg-emerald-950/50 border border-emerald-500/50 px-4 py-3 space-y-1.5 text-xs text-emerald-100"
+              >
+                <div className="flex items-center gap-2 font-semibold text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Committed {publishResult.pairCount} pairs
+                    {publishResult.uploadedFilesCount > 0
+                      ? ` and ${publishResult.uploadedFilesCount} compressed photo${
+                          publishResult.uploadedFilesCount === 1 ? '' : 's'
+                        }`
+                      : ''}{' '}
+                    to main!
+                  </span>
+                </div>
+                <p className="text-emerald-100/90">
+                  GitHub Pages is rebuilding automatically and will be live for all players in 1–2 minutes.
+                </p>
+                <div className="flex flex-wrap items-center gap-4 pt-1">
+                  <a
+                    href={publishResult.commitUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[#FFD180] hover:underline"
+                  >
+                    View commit ({publishResult.commitSha.slice(0, 7)})
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                  <a
+                    href={GITHUB_ACTIONS_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[#FFA956] hover:underline"
+                  >
+                    Watch deploy progress
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
+            )}
+          </section>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-3 px-5 py-4 border-t border-white/10 bg-[#101014]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 min-h-[44px] rounded-lg bg-white/10 hover:bg-white/15 text-sm font-semibold text-white transition-colors cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            className="px-5 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-sm font-semibold text-white transition-colors cursor-pointer"
-          >
-            Save &amp; play
-          </button>
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-white/10 bg-[#100F13] flex-wrap">
+          <span className="text-xs text-neutral-400">
+            &ldquo;Save &amp; play&rdquo; previews in this tab only; &ldquo;Publish Live to Site&rdquo; updates everyone.
+          </span>
+          <div className="flex items-center gap-3 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isPublishing}
+              className="px-4 py-2.5 min-h-[44px] rounded-lg bg-white/10 hover:bg-white/15 text-sm font-semibold text-white transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isPublishing}
+              className="px-5 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-sm font-semibold text-white transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Save &amp; play
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -71,6 +71,25 @@ export function isSafeImageUrl(url: string): boolean {
   return false;
 }
 
+const SAFE_RELATIVE_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+
+function extractSafeSubpath(trimmed: string, prefixes: string[]): string | null {
+  for (const prefix of prefixes) {
+    if (trimmed.startsWith(prefix)) {
+      const rest = trimmed.slice(prefix.length).replace(/^\/+/, '');
+      if (!rest || rest.includes('..') || rest.includes('\\') || /[\u0000-\u001F\u007F]/.test(rest)) {
+        return null;
+      }
+      const segments = rest.split('/');
+      if (segments.every((seg) => SAFE_RELATIVE_FILENAME_RE.test(seg))) {
+        return segments.join('/');
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
 export function validateCustomImageUrl(url: string): {
   valid: boolean;
   sanitized: string;
@@ -81,16 +100,33 @@ export function validateCustomImageUrl(url: string): {
     return { valid: true, sanitized: '' };
   }
 
+  const base = getBaseUrl();
+
   if (
     trimmed === '/ceroc-logo.png' ||
     trimmed === 'ceroc-logo.png' ||
-    trimmed === './ceroc-logo.png'
+    trimmed === './ceroc-logo.png' ||
+    trimmed === `${base}ceroc-logo.png`
   ) {
     return { valid: true, sanitized: DEFAULT_BADGE_LOGO_URL };
   }
 
-  if (trimmed.startsWith('/src/assets/images/') || trimmed.startsWith(`${getBaseUrl()}src/assets/images/`)) {
-    return { valid: true, sanitized: trimmed };
+  const srcAssetPath = extractSafeSubpath(trimmed, [
+    'src/assets/images/',
+    '/src/assets/images/',
+    `${base}src/assets/images/`,
+  ]);
+  if (srcAssetPath) {
+    return { valid: true, sanitized: `src/assets/images/${srcAssetPath}` };
+  }
+
+  const uploadPath = extractSafeSubpath(trimmed, [
+    'uploads/',
+    '/uploads/',
+    `${base}uploads/`,
+  ]);
+  if (uploadPath) {
+    return { valid: true, sanitized: `uploads/${uploadPath}` };
   }
 
   if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) {
@@ -115,7 +151,7 @@ export function validateCustomImageUrl(url: string): {
   return {
     valid: false,
     sanitized: '',
-    error: 'Custom image URLs must use a valid https:// address.',
+    error: 'Custom image URLs must use a valid https:// address or local upload.',
   };
 }
 
@@ -131,29 +167,83 @@ export function normalizeAssetPath(
   if (
     trimmed === '/ceroc-logo.png' ||
     trimmed === 'ceroc-logo.png' ||
-    trimmed === './ceroc-logo.png'
+    trimmed === './ceroc-logo.png' ||
+    trimmed === `${base}ceroc-logo.png`
   ) {
     return DEFAULT_BADGE_LOGO_URL;
   }
 
-  const unprefixedPrefix = '/src/assets/images/';
-  const prefixedPrefix = `${base}src/assets/images/`;
-
-  if (trimmed.startsWith(unprefixedPrefix)) {
-    const filename = trimmed.slice(unprefixedPrefix.length);
-    if (!filename || filename.includes('..') || /[\u0000-\u001F\u007F]/.test(filename)) {
-      return '';
-    }
-    return bundledImagesByFilename?.[filename] ?? `${base}src/assets/images/${filename}`;
+  const srcAssetFilename = extractSafeSubpath(trimmed, [
+    'src/assets/images/',
+    '/src/assets/images/',
+    `${base}src/assets/images/`,
+  ]);
+  if (srcAssetFilename) {
+    return (
+      bundledImagesByFilename?.[srcAssetFilename] ??
+      `${base}src/assets/images/${srcAssetFilename}`
+    );
   }
 
-  if (trimmed.startsWith(prefixedPrefix)) {
-    const filename = trimmed.slice(prefixedPrefix.length);
-    if (!filename || filename.includes('..') || /[\u0000-\u001F\u007F]/.test(filename)) {
-      return '';
-    }
-    return bundledImagesByFilename?.[filename] ?? trimmed;
+  const uploadFilename = extractSafeSubpath(trimmed, [
+    'uploads/',
+    '/uploads/',
+    `${base}uploads/`,
+  ]);
+  if (uploadFilename) {
+    return `${base}uploads/${uploadFilename}`;
   }
 
   return isSafeImageUrl(trimmed) ? trimmed : '';
+}
+
+/**
+ * Converts runtime asset URLs back to clean repository-relative paths
+ * when saving or publishing src/data/publishedGameData.json.
+ */
+export function toPublishedAssetPath(
+  url: string,
+  bundledImagesByFilename?: Record<string, string>,
+): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+
+  const base = getBaseUrl();
+
+  if (
+    trimmed === '/ceroc-logo.png' ||
+    trimmed === 'ceroc-logo.png' ||
+    trimmed === './ceroc-logo.png' ||
+    trimmed === `${base}ceroc-logo.png`
+  ) {
+    return 'ceroc-logo.png';
+  }
+
+  if (bundledImagesByFilename) {
+    for (const [filename, bundledUrl] of Object.entries(bundledImagesByFilename)) {
+      if (trimmed === bundledUrl) {
+        return `src/assets/images/${filename}`;
+      }
+    }
+  }
+
+  const srcAssetFilename = extractSafeSubpath(trimmed, [
+    'src/assets/images/',
+    '/src/assets/images/',
+    `${base}src/assets/images/`,
+  ]);
+  if (srcAssetFilename) {
+    return `src/assets/images/${srcAssetFilename}`;
+  }
+
+  const uploadFilename = extractSafeSubpath(trimmed, [
+    'uploads/',
+    '/uploads/',
+    `${base}uploads/`,
+  ]);
+  if (uploadFilename) {
+    return `uploads/${uploadFilename}`;
+  }
+
+  return trimmed;
 }

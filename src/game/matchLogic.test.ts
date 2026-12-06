@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assignTreeWithSwap,
+  buildRosterFromPublishedData,
   buildShuffledBoard,
   calculateEndOfRoundScore,
   createInitialRoundState,
@@ -12,15 +13,26 @@ import {
   roundReducer,
   serializeRosterExport,
   validateRoster,
+  type PublishedGameDataShape,
 } from './matchLogic';
 import { RosterConfig, TeacherEntry, TreeEntry } from './types';
+import publishedGameData from '../data/publishedGameData.json';
 import {
   formatFestiveTreeLabel,
   isSafeImageUrl,
   normalizeAssetPath,
   sanitizePlainText,
+  toPublishedAssetPath,
   validateCustomImageUrl,
 } from '../utils/assetPaths';
+import {
+  GITHUB_API_BASE,
+  PUBLISHED_DATA_PATH,
+  preparePublishPayload,
+  publishRosterToGitHub,
+  validateRosterForPublish,
+} from '../utils/githubPublish';
+import { estimateDataUrlBytes } from '../utils/imageUpload';
 import {
   HOST_PASSCODE,
   shouldOpenHostGateFromUrl,
@@ -359,4 +371,161 @@ test('formatFestiveTreeLabel converts generic Tree N labels and preserves custom
   assert.equal(formatFestiveTreeLabel('tree 12'), 'Festive Tree #12');
   assert.equal(formatFestiveTreeLabel('Hallway Pine'), 'Hallway Pine');
   assert.equal(formatFestiveTreeLabel(''), 'Festive Tree');
+});
+
+test('publishedGameData.json resolves bundled assets and relative uploads/ paths with BASE_URL', () => {
+  const bundledMap = {
+    'teacher_1.jpg': '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
+    'tree_1.jpg': '/ceroc-christmas-tree-game/assets/tree_1-hash.jpg',
+  };
+  const defaultRoster = buildRosterFromPublishedData(
+    publishedGameData as PublishedGameDataShape,
+    bundledMap,
+  );
+  assert.equal(defaultRoster.teachers.length, 6);
+  assert.equal(defaultRoster.trees.length, 6);
+  assert.equal(
+    defaultRoster.teachers[0]?.photoUrl,
+    '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
+  );
+  assert.equal(
+    defaultRoster.badgeLogoUrl,
+    '/ceroc-christmas-tree-game/ceroc-logo.png',
+  );
+
+  // Also test relative uploads/... resolution + reverse mapping
+  const uploadedRoster = buildRosterFromPublishedData(
+    {
+      seasonTitle: 'Ceroc 2027',
+      badgeLogoUrl: 'ceroc-logo.png',
+      trees: [{ id: 'tr-1', label: 'Tree 1', photoUrl: 'uploads/tree-one.jpg' }],
+      teachers: [
+        {
+          id: 'te-1',
+          name: 'Alex',
+          photoUrl: 'uploads/teacher-alex.jpg',
+          assignedTreeId: 'tr-1',
+        },
+      ],
+    },
+    bundledMap,
+  );
+  assert.equal(
+    uploadedRoster.teachers[0]?.photoUrl,
+    '/ceroc-christmas-tree-game/uploads/teacher-alex.jpg',
+  );
+  assert.equal(
+    uploadedRoster.trees[0]?.photoUrl,
+    '/ceroc-christmas-tree-game/uploads/tree-one.jpg',
+  );
+  assert.equal(
+    toPublishedAssetPath('/ceroc-christmas-tree-game/uploads/teacher-alex.jpg', bundledMap),
+    'uploads/teacher-alex.jpg',
+  );
+  assert.equal(
+    toPublishedAssetPath('/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg', bundledMap),
+    'src/assets/images/teacher_1.jpg',
+  );
+  // Traversal in uploads path is rejected
+  assert.equal(normalizeAssetPath('uploads/../secret.jpg'), '');
+});
+
+test('validateRosterForPublish, preparePublishPayload, and publishRosterToGitHub execute single atomic commit', async () => {
+  const sampleBase64 = 'AQIDBAUGBwg='; // 8 bytes
+  const sampleDataUrl = `data:image/jpeg;base64,${sampleBase64}`;
+  assert.equal(estimateDataUrlBytes(sampleDataUrl), 8);
+
+  const missingPhotoRoster: RosterConfig = {
+    teachers: [{ id: 't1', name: 'Sophie', photoUrl: '', assignedTreeId: 'tr1' }],
+    trees: [{ id: 'tr1', label: 'Tree 1', photoUrl: sampleDataUrl }],
+    badgeLogoUrl: '/ceroc-christmas-tree-game/ceroc-logo.png',
+  };
+  assert.equal(validateRosterForPublish(missingPhotoRoster).valid, false);
+
+  const bundledMap = {
+    'teacher_1.jpg': '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
+  };
+
+  const validRoster: RosterConfig = {
+    seasonTitle: 'Ceroc 2026',
+    badgeLogoUrl: '/ceroc-christmas-tree-game/ceroc-logo.png',
+    trees: [
+      { id: 'tr1', label: 'Tree 1', photoUrl: sampleDataUrl },
+      { id: 'tr2', label: 'Tree 2', photoUrl: 'https://cdn.example.com/tree2.jpg' },
+    ],
+    teachers: [
+      {
+        id: 't1',
+        name: 'Sophie Bennett',
+        photoUrl: '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
+        assignedTreeId: 'tr1',
+      },
+      {
+        id: 't2',
+        name: 'Oliver Hughes',
+        photoUrl: sampleDataUrl,
+        assignedTreeId: 'tr2',
+      },
+    ],
+  };
+
+  const plan = preparePublishPayload(validRoster, bundledMap);
+  // Identical data URL used for both Tree 1 and Oliver deduplicates into 1 upload blob
+  assert.equal(plan.uploads.length, 1);
+  assert.match(plan.uploads[0].repoPath, /^public\/uploads\/tree-tree-1-[0-9a-f]{8}\.jpg$/);
+  assert.equal(plan.publishedRoster.teachers[0].photoUrl, 'src/assets/images/teacher_1.jpg');
+  assert.equal(plan.publishedRoster.teachers[1].photoUrl, plan.uploads[0].publishedPath);
+  assert.equal(plan.publishedRoster.badgeLogoUrl, 'ceroc-logo.png');
+
+  const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, url, body });
+
+    if (url === `${GITHUB_API_BASE}/git/ref/heads/main` && method === 'GET') {
+      return new Response(JSON.stringify({ object: { sha: 'head-sha-1' } }), { status: 200 });
+    }
+    if (url === `${GITHUB_API_BASE}/git/commits/head-sha-1` && method === 'GET') {
+      return new Response(JSON.stringify({ tree: { sha: 'base-tree-sha-1' } }), { status: 200 });
+    }
+    if (url === `${GITHUB_API_BASE}/git/blobs` && method === 'POST') {
+      const idx = calls.filter((c) => c.url.endsWith('/git/blobs')).length;
+      return new Response(JSON.stringify({ sha: `blob-sha-${idx}` }), { status: 201 });
+    }
+    if (url === `${GITHUB_API_BASE}/git/trees` && method === 'POST') {
+      return new Response(JSON.stringify({ sha: 'new-tree-sha-1' }), { status: 201 });
+    }
+    if (url === `${GITHUB_API_BASE}/git/commits` && method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          sha: 'new-commit-sha-1',
+          html_url: 'https://github.com/glowsocial-uk/ceroc-christmas-tree-game/commit/new-commit-sha-1',
+        }),
+        { status: 201 },
+      );
+    }
+    if (url === `${GITHUB_API_BASE}/git/refs/heads/main` && method === 'PATCH') {
+      return new Response(JSON.stringify({ object: { sha: 'new-commit-sha-1' } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ message: 'Unexpected call' }), { status: 500 });
+  }) as unknown as typeof fetch;
+
+  const result = await publishRosterToGitHub({
+    roster: validRoster,
+    token: 'test-token-value',
+    bundledImagesByFilename: bundledMap,
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result.commitSha, 'new-commit-sha-1');
+  assert.equal(result.uploadedFilesCount, 1);
+  assert.equal(result.pairCount, 2);
+  // Verify atomic sequence: ref -> commit -> 2 blobs (1 image + 1 json) -> tree -> commit -> patch ref
+  assert.equal(calls.length, 7);
+  const treeCall = calls.find((c) => c.url.endsWith('/git/trees'));
+  const treePayload = treeCall?.body as { tree: Array<{ path: string }> };
+  assert.equal(treePayload.tree.some((e) => e.path === PUBLISHED_DATA_PATH), true);
+  assert.equal(treePayload.tree.some((e) => e.path.startsWith('public/uploads/')), true);
 });

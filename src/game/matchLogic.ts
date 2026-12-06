@@ -283,6 +283,52 @@ export function parseRosterImport(
   };
 }
 
+export interface PublishedGameDataShape {
+  version?: number;
+  seasonTitle?: string;
+  badgeLogoUrl?: string;
+  trees: Array<{
+    id: string;
+    label: string;
+    photoUrl: string;
+  }>;
+  teachers: Array<{
+    id: string;
+    name: string;
+    photoUrl: string;
+    assignedTreeId: string;
+    funFact?: string;
+  }>;
+}
+
+export function buildRosterFromPublishedData(
+  data: PublishedGameDataShape,
+  bundledImagesByFilename?: Record<string, string>,
+): RosterConfig {
+  const trees: TreeEntry[] = (data.trees || []).map((tree, idx) => ({
+    id: tree.id?.trim() || `tree-${idx + 1}`,
+    label: sanitizePlainText(tree.label || '') || `Tree ${idx + 1}`,
+    photoUrl: normalizeAssetPath(tree.photoUrl || '', bundledImagesByFilename),
+  }));
+
+  const teachers: TeacherEntry[] = (data.teachers || []).map((teacher, idx) => ({
+    id: teacher.id?.trim() || `teacher-${idx + 1}`,
+    name: sanitizePlainText(teacher.name || '') || `Teacher ${idx + 1}`,
+    photoUrl: normalizeAssetPath(teacher.photoUrl || '', bundledImagesByFilename),
+    assignedTreeId: teacher.assignedTreeId?.trim() || trees[idx]?.id || '',
+    funFact: teacher.funFact ? sanitizePlainText(teacher.funFact) || undefined : undefined,
+  }));
+
+  return {
+    teachers,
+    trees,
+    badgeLogoUrl:
+      normalizeAssetPath(data.badgeLogoUrl || '', bundledImagesByFilename) ||
+      DEFAULT_BADGE_LOGO_URL,
+    seasonTitle: sanitizePlainText(data.seasonTitle || '') || 'Ceroc Christmas Party Game',
+  };
+}
+
 export type RoundAction =
   | { type: 'RESET_ROUND'; roster: RosterConfig; mode?: GameMode; rng?: () => number }
   | { type: 'SELECT_TEACHER'; teacherId: string | null }
