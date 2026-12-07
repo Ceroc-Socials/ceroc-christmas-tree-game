@@ -37,6 +37,11 @@
       "id": "tree-8041-mxg-7",
       "label": "Tree 7",
       "photoUrl": "uploads/tree-tree-7-34213151.jpg"
+    },
+    {
+      "id": "tree-1379-19t-8",
+      "label": "Tree 8",
+      "photoUrl": "uploads/tree-tree-8-2a87549f.jpg"
     }
   ],
   "teachers": [
@@ -77,16 +82,24 @@
     },
     {
       "id": "teacher-7641-iql-6",
-      "name": "Teacher 6",
-      "photoUrl": "uploads/teacher-teacher-6-304e81e3.jpg",
+      "name": "Dan",
+      "photoUrl": "uploads/teacher-dan-304e81e3.jpg",
       "assignedTreeId": "tree-7641-iql-6",
       "funFact": "A crisp white snow tree arranged in a full colour-gradient rainbow from red at the top to purple at the base, plus a cheeky Santa hat perched on the TV."
     },
     {
       "id": "teacher-8041-mxg-7",
-      "name": "Teacher 7",
-      "photoUrl": "uploads/teacher-teacher-7-2262ab80.jpg",
-      "assignedTreeId": "tree-8041-mxg-7"
+      "name": "Greg & Lynn",
+      "photoUrl": "uploads/teacher-greg-lynn-2262ab80.jpg",
+      "assignedTreeId": "tree-8041-mxg-7",
+      "funFact": "Improvisation of the year: stacked bags of British Gypsum MultiFinish plaster draped in green fabric, wrapped in red and silver tinsel, and crowned with a cream poinsettia wreath."
+    },
+    {
+      "id": "teacher-1379-19t-8",
+      "name": "Jess",
+      "photoUrl": "uploads/teacher-jess-98249af4.jpg",
+      "assignedTreeId": "tree-1379-19t-8",
+      "funFact": "Classic multi-coloured retro lights reaching right up to the ceiling, topped with a rustic star and packed with polar bear and festive keepsake ornaments."
     }
   ]
 }
