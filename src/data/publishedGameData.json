@@ -27,6 +27,16 @@
       "id": "tree-7833-9zn-5",
       "label": "Tree 5",
       "photoUrl": "uploads/tree-tree-5-383eccb3.jpg"
+    },
+    {
+      "id": "tree-7641-iql-6",
+      "label": "Tree 6",
+      "photoUrl": "uploads/tree-tree-6-9fa7c21c.jpg"
+    },
+    {
+      "id": "tree-8041-mxg-7",
+      "label": "Tree 7",
+      "photoUrl": "uploads/tree-tree-7-34213151.jpg"
     }
   ],
   "teachers": [
@@ -64,6 +74,19 @@
       "photoUrl": "uploads/teacher-jemima-90995dc2.jpg",
       "assignedTreeId": "tree-7833-9zn-5",
       "funFact": "Glass icicles, a fluffy reindeer ornament, and an oversized woven white star tucked into the lower branches alongside warm and cool fairy lights."
+    },
+    {
+      "id": "teacher-7641-iql-6",
+      "name": "Teacher 6",
+      "photoUrl": "uploads/teacher-teacher-6-304e81e3.jpg",
+      "assignedTreeId": "tree-7641-iql-6",
+      "funFact": "A crisp white snow tree arranged in a full colour-gradient rainbow from red at the top to purple at the base, plus a cheeky Santa hat perched on the TV."
+    },
+    {
+      "id": "teacher-8041-mxg-7",
+      "name": "Teacher 7",
+      "photoUrl": "uploads/teacher-teacher-7-2262ab80.jpg",
+      "assignedTreeId": "tree-8041-mxg-7"
     }
   ]
 }
