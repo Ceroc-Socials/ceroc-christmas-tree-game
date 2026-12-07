@@ -22,6 +22,11 @@
       "id": "tree-6",
       "label": "Tree 4",
       "photoUrl": "uploads/tree-tree-4-22ca4215.jpg"
+    },
+    {
+      "id": "tree-7833-9zn-5",
+      "label": "Tree 5",
+      "photoUrl": "uploads/tree-tree-5-383eccb3.jpg"
     }
   ],
   "teachers": [
@@ -52,6 +57,13 @@
       "photoUrl": "uploads/teacher-callum-reid-8f1c2bf2.jpg",
       "assignedTreeId": "tree-6",
       "funFact": "Who needs pine needles? A rainbow-lit wooden ladder tree complete with hanging baubles, Tigger on top, and dog treats waiting underneath."
+    },
+    {
+      "id": "teacher-7833-9zn-5",
+      "name": "Jemima",
+      "photoUrl": "uploads/teacher-jemima-90995dc2.jpg",
+      "assignedTreeId": "tree-7833-9zn-5",
+      "funFact": "Glass icicles, a fluffy reindeer ornament, and an oversized woven white star tucked into the lower branches alongside warm and cool fairy lights."
     }
   ]
 }
