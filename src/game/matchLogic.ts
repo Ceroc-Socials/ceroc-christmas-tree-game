@@ -4,12 +4,12 @@ import {
   sanitizePlainText,
 } from '../utils/assetPaths';
 import {
-  EndOfRoundScore,
-  GameMode,
+  RoundAttemptRecord,
   RosterConfig,
   RoundState,
   TeacherEntry,
   TreeEntry,
+  WrongBounceEntry,
 } from './types';
 
 export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[] {
@@ -45,7 +45,7 @@ export function buildShuffledBoard(
   return { shuffledTeachers, shuffledTrees };
 }
 
-export function evaluateInstantGuess(
+export function isTeacherCorrectForTree(
   teachers: TeacherEntry[],
   teacherId: string,
   treeId: string,
@@ -56,9 +56,9 @@ export function evaluateInstantGuess(
 }
 
 /**
- * Places a teacher onto a tree in end-of-round mode.
- * Ensures each teacher can only be placed on one tree at a time,
- * and swaps teachers cleanly if a placed teacher is moved onto an occupied tree.
+ * Places a teacher onto an open tree in the provisional draft layer.
+ * Ensures each teacher can only sit on one open tree at a time,
+ * and swaps two unlocked teachers cleanly when moved onto another occupied open tree.
  */
 export function placeTeacherOnTree(
   placements: Record<string, string>,
@@ -84,8 +84,6 @@ export function placeTeacherOnTree(
 
   next[treeId] = teacherId;
 
-  // Two-way swap: if the incoming teacher came from another tree and target was occupied,
-  // place the displaced teacher onto the incoming teacher's previous tree.
   if (
     previousTreeOfTeacher &&
     previousTreeOfTeacher !== treeId &&
@@ -107,37 +105,9 @@ export function removeTeacherFromTree(
   return next;
 }
 
-export function calculateEndOfRoundScore(
-  teachers: TeacherEntry[],
-  trees: TreeEntry[],
-  placements: Record<string, string>,
-): EndOfRoundScore {
-  const resultsByTreeId: Record<string, boolean> = {};
-  let score = 0;
-
-  for (const tree of trees) {
-    const placedTeacherId = placements[tree.id];
-    if (!placedTeacherId) {
-      resultsByTreeId[tree.id] = false;
-      continue;
-    }
-    const isCorrect = evaluateInstantGuess(teachers, placedTeacherId, tree.id);
-    resultsByTreeId[tree.id] = isCorrect;
-    if (isCorrect) {
-      score += 1;
-    }
-  }
-
-  return {
-    score,
-    total: teachers.length,
-    resultsByTreeId,
-  };
-}
-
 /**
- * Assigns a tree to a teacher. If another teacher already had that tree,
- * swaps their assigned trees so 1-to-1 pairings stay intact.
+ * Assigns a tree to a teacher in the host roster editor.
+ * Swaps assigned trees if another teacher already owns that tree.
  */
 export function assignTreeWithSwap(
   teachers: TeacherEntry[],
@@ -330,16 +300,15 @@ export function buildRosterFromPublishedData(
 }
 
 export type RoundAction =
-  | { type: 'RESET_ROUND'; roster: RosterConfig; mode?: GameMode; rng?: () => number }
+  | { type: 'RESET_ROUND'; roster: RosterConfig; rng?: () => number }
   | { type: 'SELECT_TEACHER'; teacherId: string | null }
   | { type: 'PAIR_TEACHER_TREE'; teacherId: string; treeId: string }
-  | { type: 'RETRY_WRONG'; treeId: string }
   | { type: 'REMOVE_PLACED'; treeId: string }
-  | { type: 'CHECK_SCORE' };
+  | { type: 'SUBMIT_CHECK' }
+  | { type: 'CLEAR_BOUNCED_TREES' };
 
 export function createInitialRoundState(
   roster: RosterConfig,
-  mode: GameMode = 'end-of-round',
   rng: () => number = Math.random,
 ): RoundState {
   const activeTreeIds = new Set(roster.teachers.map((t) => t.assignedTreeId));
@@ -351,46 +320,40 @@ export function createInitialRoundState(
   );
 
   return {
-    mode,
     shuffledTeachers,
     shuffledTrees,
     selectedTeacherId: null,
-    instantMatches: {},
-    wrongAttemptTreeIds: {},
-    firstTryByTreeId: {},
-    wrongFeedbackByTree: {},
-    instantAttempts: 0,
-    endPlacements: {},
-    endScore: null,
+    lockedMatches: {},
+    draftPlacements: {},
+    bouncingWrongTrees: {},
+    roundAttempts: 0,
+    roundHistory: [],
+    lastCheckSummary: null,
+    isComplete: false,
     lastOutcome: 'none',
   };
 }
 
 export function roundReducer(state: RoundState, action: RoundAction): RoundState {
+  const isResolvingBounce = Object.keys(state.bouncingWrongTrees).length > 0;
+
   switch (action.type) {
     case 'RESET_ROUND': {
-      return createInitialRoundState(
-        action.roster,
-        action.mode ?? state.mode,
-        action.rng,
-      );
+      return createInitialRoundState(action.roster, action.rng);
     }
 
     case 'SELECT_TEACHER': {
+      if (state.isComplete || isResolvingBounce) return state;
+
       if (action.teacherId === null) {
         return { ...state, selectedTeacherId: null, lastOutcome: 'none' };
       }
+
       const exists = state.shuffledTeachers.some((t) => t.id === action.teacherId);
       if (!exists) return state;
 
-      if (state.mode === 'instant') {
-        const alreadyMatched = Object.values(state.instantMatches).includes(
-          action.teacherId,
-        );
-        if (alreadyMatched) return state;
-      } else if (state.endScore) {
-        return state;
-      }
+      const isLockedTeacher = Object.values(state.lockedMatches).includes(action.teacherId);
+      if (isLockedTeacher) return state;
 
       return {
         ...state,
@@ -401,75 +364,20 @@ export function roundReducer(state: RoundState, action: RoundAction): RoundState
     }
 
     case 'PAIR_TEACHER_TREE': {
+      if (state.isComplete || isResolvingBounce) return state;
+
       const teacher = state.shuffledTeachers.find((t) => t.id === action.teacherId);
       const treeExists = state.shuffledTrees.some((tr) => tr.id === action.treeId);
       if (!teacher || !treeExists) return state;
 
-      if (state.mode === 'instant') {
-        if (state.instantMatches[action.treeId]) return state;
-        const alreadyMatched = Object.values(state.instantMatches).includes(teacher.id);
-        if (alreadyMatched) return state;
+      // Locked trees and locked teachers can never be displaced or swapped
+      if (state.lockedMatches[action.treeId]) return state;
+      if (Object.values(state.lockedMatches).includes(teacher.id)) return state;
 
-        const nextAttempts = state.instantAttempts + 1;
-        const isCorrect = evaluateInstantGuess(
-          state.shuffledTeachers,
-          teacher.id,
-          action.treeId,
-        );
-
-        if (isCorrect) {
-          const nextMatches = {
-            ...state.instantMatches,
-            [action.treeId]: teacher.id,
-          };
-          const nextWrong = { ...state.wrongFeedbackByTree };
-          delete nextWrong[action.treeId];
-          const wasFirstTry = !state.wrongAttemptTreeIds[action.treeId];
-          const nextFirstTry = {
-            ...state.firstTryByTreeId,
-            [action.treeId]: wasFirstTry,
-          };
-          const isComplete =
-            Object.keys(nextMatches).length === state.shuffledTeachers.length;
-
-          return {
-            ...state,
-            instantMatches: nextMatches,
-            firstTryByTreeId: nextFirstTry,
-            wrongFeedbackByTree: nextWrong,
-            instantAttempts: nextAttempts,
-            selectedTeacherId: null,
-            lastOutcome: isComplete ? 'win' : 'match',
-          };
-        }
-
-        return {
-          ...state,
-          instantAttempts: nextAttempts,
-          selectedTeacherId: null,
-          wrongAttemptTreeIds: {
-            ...state.wrongAttemptTreeIds,
-            [action.treeId]: true,
-          },
-          wrongFeedbackByTree: {
-            ...state.wrongFeedbackByTree,
-            [action.treeId]: {
-              treeId: action.treeId,
-              teacherId: teacher.id,
-              teacherName: teacher.name,
-              attemptSeq: nextAttempts,
-            },
-          },
-          lastOutcome: 'wrong',
-        };
-      }
-
-      // End-of-round mode
-      if (state.endScore) return state;
       return {
         ...state,
-        endPlacements: placeTeacherOnTree(
-          state.endPlacements,
+        draftPlacements: placeTeacherOnTree(
+          state.draftPlacements,
           teacher.id,
           action.treeId,
         ),
@@ -478,42 +386,115 @@ export function roundReducer(state: RoundState, action: RoundAction): RoundState
       };
     }
 
-    case 'RETRY_WRONG': {
-      if (!state.wrongFeedbackByTree[action.treeId]) return state;
-      const nextWrong = { ...state.wrongFeedbackByTree };
-      delete nextWrong[action.treeId];
-      return {
-        ...state,
-        wrongFeedbackByTree: nextWrong,
-        lastOutcome: 'none',
-      };
-    }
-
     case 'REMOVE_PLACED': {
-      if (state.mode !== 'end-of-round' || state.endScore) return state;
-      if (!state.endPlacements[action.treeId]) return state;
+      if (state.isComplete || isResolvingBounce) return state;
+      if (state.lockedMatches[action.treeId]) return state;
+      if (!state.draftPlacements[action.treeId]) return state;
+
       return {
         ...state,
-        endPlacements: removeTeacherFromTree(state.endPlacements, action.treeId),
+        draftPlacements: removeTeacherFromTree(state.draftPlacements, action.treeId),
         lastOutcome: 'none',
       };
     }
 
-    case 'CHECK_SCORE': {
-      if (state.mode !== 'end-of-round' || state.endScore) return state;
-      if (Object.keys(state.endPlacements).length < state.shuffledTeachers.length) {
-        return state;
-      }
-      const score = calculateEndOfRoundScore(
-        state.shuffledTeachers,
-        state.shuffledTrees,
-        state.endPlacements,
+    case 'SUBMIT_CHECK': {
+      if (state.isComplete || isResolvingBounce) return state;
+      if (state.shuffledTeachers.length === 0) return state;
+
+      const openTrees = state.shuffledTrees.filter((tr) => !state.lockedMatches[tr.id]);
+      if (openTrees.length === 0) return state;
+
+      // Require every open tree to have a teacher placed before checking
+      const allOpenTreesPaired = openTrees.every((tr) =>
+        Boolean(state.draftPlacements[tr.id]),
       );
+      if (!allOpenTreesPaired) return state;
+
+      const nextAttempts = state.roundAttempts + 1;
+      const nextLocked = { ...state.lockedMatches };
+      const nextDraft = { ...state.draftPlacements };
+      const nextBouncing: Record<string, WrongBounceEntry> = {};
+
+      let newlyLockedCount = 0;
+      let missedCount = 0;
+
+      for (const tree of openTrees) {
+        const placedTeacherId = state.draftPlacements[tree.id];
+        const isCorrect = isTeacherCorrectForTree(
+          state.shuffledTeachers,
+          placedTeacherId,
+          tree.id,
+        );
+        if (isCorrect) {
+          nextLocked[tree.id] = placedTeacherId;
+          delete nextDraft[tree.id];
+          newlyLockedCount += 1;
+        } else {
+          missedCount += 1;
+          const placedTeacher = state.shuffledTeachers.find(
+            (t) => t.id === placedTeacherId,
+          );
+          nextBouncing[tree.id] = {
+            treeId: tree.id,
+            teacherId: placedTeacherId,
+            teacherName: placedTeacher?.name ?? 'Teacher',
+            attemptSeq: nextAttempts,
+          };
+        }
+      }
+
+      const totalLocked = Object.keys(nextLocked).length;
+      const totalPairs = state.shuffledTeachers.length;
+      const isComplete = totalLocked === totalPairs && missedCount === 0;
+
+      const historyRecord: RoundAttemptRecord = {
+        roundNumber: nextAttempts,
+        lockedCount: totalLocked,
+        newlyLockedCount,
+        missedCount,
+        statuses: state.shuffledTrees.map((tree) =>
+          nextLocked[tree.id] ? 'locked' : 'missed',
+        ),
+      };
+
       return {
         ...state,
-        endScore: score,
+        lockedMatches: nextLocked,
+        draftPlacements: nextDraft,
+        bouncingWrongTrees: nextBouncing,
+        roundAttempts: nextAttempts,
+        roundHistory: [...state.roundHistory, historyRecord],
+        lastCheckSummary: {
+          roundNumber: nextAttempts,
+          totalLocked,
+          newlyLocked: newlyLockedCount,
+          missedCount,
+          totalPairs,
+        },
         selectedTeacherId: null,
-        lastOutcome: score.score === score.total ? 'win' : 'match',
+        isComplete,
+        lastOutcome: isComplete
+          ? 'win'
+          : newlyLockedCount > 0
+            ? 'match'
+            : 'wrong',
+      };
+    }
+
+    case 'CLEAR_BOUNCED_TREES': {
+      if (!isResolvingBounce) return state;
+
+      const nextDraft = { ...state.draftPlacements };
+      for (const treeId of Object.keys(state.bouncingWrongTrees)) {
+        delete nextDraft[treeId];
+      }
+
+      return {
+        ...state,
+        draftPlacements: nextDraft,
+        bouncingWrongTrees: {},
+        lastOutcome: 'none',
       };
     }
   }

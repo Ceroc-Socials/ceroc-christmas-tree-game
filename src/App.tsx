@@ -1,4 +1,4 @@
-import { RotateCcw, Share2, Volume2, VolumeX } from 'lucide-react';
+import { Check, RotateCcw, Share2, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -38,12 +38,14 @@ import {
 } from './utils/shareScore';
 import { playTone, triggerHaptic } from './utils/sound';
 
+const WRONG_BOUNCE_DURATION_MS = 900;
+
 export default function App() {
   // All roster edits remain strictly ephemeral in client-side state for this
   // active browser session; zero personal data is stored or tracked.
   const [roster, setRoster] = useState<RosterConfig>(() => createDefaultRoster());
   const [round, dispatch] = useReducer(roundReducer, roster, (initialRoster) =>
-    createInitialRoundState(initialRoster, 'end-of-round'),
+    createInitialRoundState(initialRoster),
   );
 
   const [draggedTeacherId, setDraggedTeacherId] = useState<string | null>(null);
@@ -57,9 +59,6 @@ export default function App() {
   // Tree photo lightbox
   const [inspectedTreeId, setInspectedTreeId] = useState<string | null>(null);
   const lightboxOpenerRef = useRef<HTMLButtonElement | null>(null);
-
-  // Progressive stagger reveal for "Reveal at the end" mode (300ms per card)
-  const [revealedCount, setRevealedCount] = useState(0);
 
   // Results & Share Modal + Local Device Personal Bests
   const [isResultsOpen, setIsResultsOpen] = useState(false);
@@ -79,14 +78,16 @@ export default function App() {
   const [isManageOpen, setIsManageOpen] = useState(false);
 
   const totalPairs = round.shuffledTeachers.length;
-  const totalTrees = round.shuffledTrees.length;
-  const endPlacedCount = Object.keys(round.endPlacements).length;
-  const isEndChecked = Boolean(round.endScore);
-  const isEndRevealFinished = isEndChecked && revealedCount >= totalTrees;
+  const lockedCount = Object.keys(round.lockedMatches).length;
+  const draftCount = Object.keys(round.draftPlacements).length;
+  const pairedCount = lockedCount + draftCount;
+  const isResolvingBounce = Object.keys(round.bouncingWrongTrees).length > 0;
+  const canCheckMatches =
+    totalPairs > 0 && pairedCount === totalPairs && !round.isComplete && !isResolvingBounce;
 
   useEffect(() => {
-    document.body.dataset.state = isEndRevealFinished ? 'gameover' : 'playing';
-  }, [isEndRevealFinished]);
+    document.body.dataset.state = round.isComplete ? 'gameover' : 'playing';
+  }, [round.isComplete]);
 
   // Tactile haptics + gated Web Audio chime feedback on gameplay actions
   useEffect(() => {
@@ -96,45 +97,24 @@ export default function App() {
     }
   }, [
     round.lastOutcome,
-    round.endPlacements,
-    round.endScore,
+    round.roundAttempts,
+    round.draftPlacements,
     isSoundEnabled,
   ]);
 
-  // Staggered 300ms reveal for end-of-round matching results
+  // Bounce wrong guesses back to the unassigned tray after ~900ms while preserving locked matches
   useEffect(() => {
-    if (!round.endScore) {
-      setRevealedCount(0);
-      return;
-    }
+    if (!isResolvingBounce) return;
+    const timerId = window.setTimeout(() => {
+      dispatch({ type: 'CLEAR_BOUNCED_TREES' });
+    }, WRONG_BOUNCE_DURATION_MS);
 
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return () => window.clearTimeout(timerId);
+  }, [isResolvingBounce]);
 
-    if (prefersReducedMotion || totalTrees === 0) {
-      setRevealedCount(totalTrees);
-      return;
-    }
-
-    setRevealedCount(0);
-    let current = 0;
-    const intervalId = window.setInterval(() => {
-      current += 1;
-      setRevealedCount(current);
-      if (current >= totalTrees) {
-        window.clearInterval(intervalId);
-      }
-    }, 300);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [round.endScore, totalTrees]);
-
-  // Record personal bests & open ResultsModal once reveal settles
+  // Record personal bests & open ResultsModal cleanly after winning celebration settles
   useEffect(() => {
-    if (!isEndRevealFinished) {
+    if (!round.isComplete) {
       scoredRoundRef.current = false;
       return;
     }
@@ -149,17 +129,11 @@ export default function App() {
     });
 
     const timerId = window.setTimeout(() => {
-      triggerHaptic('win');
-      playTone('win', isSoundEnabled);
       setIsResultsOpen(true);
-    }, 380);
+    }, 650);
 
     return () => window.clearTimeout(timerId);
-  }, [
-    round,
-    isEndRevealFinished,
-    isSoundEnabled,
-  ]);
+  }, [round]);
 
   // Escape clears active teacher selection when no overlay dialog is open
   useEffect(() => {
@@ -176,16 +150,21 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKey);
   }, [inspectedTreeId, isResultsOpen, isPasscodeOpen, isManageOpen, round.selectedTeacherId]);
 
+  const lockedTeacherIds = useMemo(
+    () => new Set(Object.values(round.lockedMatches)),
+    [round.lockedMatches],
+  );
+
   const placedTreeByTeacherId = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const [treeId, teacherId] of Object.entries(round.endPlacements)) {
+    for (const [treeId, teacherId] of Object.entries(round.draftPlacements)) {
       const tree = round.shuffledTrees.find((tr) => tr.id === treeId);
       if (tree) {
         map[teacherId] = tree.label;
       }
     }
     return map;
-  }, [round.endPlacements, round.shuffledTrees]);
+  }, [round.draftPlacements, round.shuffledTrees]);
 
   const teachersById = useMemo(() => {
     const map: Record<string, TeacherEntry> = {};
@@ -195,25 +174,17 @@ export default function App() {
     return map;
   }, [round.shuffledTeachers]);
 
-  const correctTeacherByTreeId = useMemo(() => {
-    const map: Record<string, TeacherEntry> = {};
-    for (const t of round.shuffledTeachers) {
-      map[t.assignedTreeId] = t;
-    }
-    return map;
-  }, [round.shuffledTeachers]);
-
   const { pairNumberByTreeId, pairNumberByTeacherId } = useMemo(() => {
     const treeNums: Record<string, number> = {};
     const teacherNums: Record<string, number> = {};
     let index = 1;
-    for (const [treeId, teacherId] of Object.entries(round.endPlacements)) {
+    for (const [treeId, teacherId] of Object.entries(round.draftPlacements)) {
       treeNums[treeId] = index;
       teacherNums[teacherId] = index;
       index += 1;
     }
     return { pairNumberByTreeId: treeNums, pairNumberByTeacherId: teacherNums };
-  }, [round.endPlacements]);
+  }, [round.draftPlacements]);
 
   const selectedTeacher = round.selectedTeacherId
     ? teachersById[round.selectedTeacherId]
@@ -222,11 +193,10 @@ export default function App() {
   const startNewRound = (nextRoster: RosterConfig = roster) => {
     setDraggedTeacherId(null);
     setDragOverTreeId(null);
-    setRevealedCount(0);
     setIsResultsOpen(false);
     setIsNewBest(false);
     scoredRoundRef.current = false;
-    dispatch({ type: 'RESET_ROUND', roster: nextRoster, mode: 'end-of-round' });
+    dispatch({ type: 'RESET_ROUND', roster: nextRoster });
   };
 
   const handleSelectTeacher = (teacherId: string) => {
@@ -234,6 +204,8 @@ export default function App() {
   };
 
   const handleSelectTree = (treeId: string) => {
+    if (round.isComplete || isResolvingBounce || round.lockedMatches[treeId]) return;
+
     if (round.selectedTeacherId) {
       dispatch({
         type: 'PAIR_TEACHER_TREE',
@@ -242,8 +214,9 @@ export default function App() {
       });
       return;
     }
-    if (!round.endScore && round.endPlacements[treeId]) {
-      dispatch({ type: 'SELECT_TEACHER', teacherId: round.endPlacements[treeId] });
+
+    if (round.draftPlacements[treeId]) {
+      dispatch({ type: 'SELECT_TEACHER', teacherId: round.draftPlacements[treeId] });
     }
   };
 
@@ -260,6 +233,10 @@ export default function App() {
   };
 
   const handleDragStart = (e: DragEvent<HTMLElement>, teacherId: string) => {
+    if (round.isComplete || isResolvingBounce || lockedTeacherIds.has(teacherId)) {
+      e.preventDefault();
+      return;
+    }
     e.dataTransfer.setData('text/plain', teacherId);
     e.dataTransfer.effectAllowed = 'move';
     setDraggedTeacherId(teacherId);
@@ -274,6 +251,7 @@ export default function App() {
   };
 
   const handleDragOverTree = (e: DragEvent<HTMLDivElement>, treeId: string) => {
+    if (round.isComplete || isResolvingBounce || round.lockedMatches[treeId]) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dragOverTreeId !== treeId) {
@@ -292,7 +270,12 @@ export default function App() {
     const teacherId = e.dataTransfer.getData('text/plain') || draggedTeacherId;
     setDraggedTeacherId(null);
     setDragOverTreeId(null);
-    if (teacherId) {
+    if (
+      teacherId &&
+      !round.isComplete &&
+      !isResolvingBounce &&
+      !round.lockedMatches[treeId]
+    ) {
       dispatch({ type: 'PAIR_TEACHER_TREE', teacherId, treeId });
     }
   };
@@ -321,30 +304,48 @@ export default function App() {
     setIsManageOpen(false);
   };
 
-  const progressText = round.endScore
-    ? isEndRevealFinished
-      ? `Score: ${round.endScore.score} / ${round.endScore.total}`
-      : `Revealing ${revealedCount} / ${totalTrees}...`
-    : `${endPlacedCount} / ${totalPairs} Placed`;
+  const progressText = round.isComplete
+    ? `All ${totalPairs} of ${totalPairs} matched`
+    : `${pairedCount} of ${totalPairs} trees paired`;
+
+  const checkFeedbackBannerText = useMemo(() => {
+    if (round.isComplete || !round.lastCheckSummary) return null;
+    const { totalLocked, newlyLocked, missedCount } = round.lastCheckSummary;
+    const teacherNoun = missedCount === 1 ? 'teacher is' : 'teachers are';
+
+    if (totalLocked === 0) {
+      return "0 locked in this round — everyone’s back in the tray, give them another shuffle!";
+    }
+    if (newlyLocked > 0) {
+      return `Nice try! You locked in ${totalLocked} of ${totalPairs}! The ${missedCount} incorrect ${teacherNoun} back in the tray — pair them up and check again.`;
+    }
+    return `Nice try! ${totalLocked} of ${totalPairs} stay locked in — the ${missedCount} incorrect ${teacherNoun} back in the tray, pair them up and check again.`;
+  }, [round.isComplete, round.lastCheckSummary, totalPairs]);
 
   const liveAnnouncement = useMemo(() => {
-    if (round.lastOutcome === 'win' || (isEndChecked && isEndRevealFinished)) {
-      return `Round finished. You scored ${round.endScore?.score ?? 0} out of ${totalPairs}.`;
+    if (round.isComplete) {
+      return `All ${totalPairs} matched in ${round.roundAttempts} ${
+        round.roundAttempts === 1 ? 'round' : 'rounds'
+      }.`;
+    }
+    if (checkFeedbackBannerText && isResolvingBounce) {
+      return checkFeedbackBannerText;
     }
     if (round.lastOutcome === 'place') {
-      return `Teacher placed. ${endPlacedCount} of ${totalPairs} placed.`;
+      return `Teacher paired. ${pairedCount} of ${totalPairs} trees paired.`;
     }
     if (selectedTeacher) {
-      return `Selected ${selectedTeacher.name}. Choose a Christmas tree to pair.`;
+      return `Selected ${selectedTeacher.name}. Choose an open Christmas tree to pair.`;
     }
     return '';
   }, [
+    round.isComplete,
+    round.roundAttempts,
     round.lastOutcome,
-    round.endScore,
-    isEndChecked,
-    isEndRevealFinished,
     totalPairs,
-    endPlacedCount,
+    checkFeedbackBannerText,
+    isResolvingBounce,
+    pairedCount,
     selectedTeacher,
   ]);
 
@@ -456,7 +457,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-8 space-y-5">
-        {/* Progress & Reveal Toolbar (permanently end-of-round reveal) */}
+        {/* Progress & Check Action Bar (Match All -> Lock Correct -> Retry Incorrect) */}
         <section
           aria-label="Game controls"
           className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[rgba(255,215,160,0.14)]"
@@ -469,54 +470,101 @@ export default function App() {
               <span aria-hidden="true" className="text-[#D6336C]">✦</span>
               {progressText}
             </span>
-            {!round.endScore && totalPairs > 0 && (
+
+            {round.roundAttempts > 0 && (
+              <>
+                <span aria-hidden="true" className="text-neutral-600">
+                  ·
+                </span>
+                <span
+                  data-testid="round-attempt-counter"
+                  className="text-xs sm:text-sm font-semibold text-white"
+                >
+                  {round.isComplete
+                    ? `Solved in ${round.roundAttempts} ${
+                        round.roundAttempts === 1 ? 'round' : 'rounds'
+                      }`
+                    : `Round ${round.roundAttempts + 1} · ${lockedCount} locked`}
+                </span>
+              </>
+            )}
+
+            {!round.isComplete && totalPairs > 0 && round.roundAttempts === 0 && (
               <>
                 <span aria-hidden="true" className="text-neutral-600 hidden sm:inline">
                   ·
                 </span>
                 <span className="text-xs sm:text-sm font-medium text-neutral-300">
-                  {endPlacedCount < totalPairs
-                    ? `Match all ${totalPairs} teachers to reveal your score`
-                    : 'All paired — tap Reveal matches to see who decorated each tree!'}
+                  {pairedCount < totalPairs
+                    ? `Pair all ${totalPairs} teachers to unlock Check My Matches`
+                    : 'All paired — tap Check My Matches!'}
                 </span>
               </>
             )}
           </div>
 
-          {!round.endScore && (
+          {!round.isComplete && (
             <button
               type="button"
-              data-testid="reveal-matches-btn"
-              onClick={() => dispatch({ type: 'CHECK_SCORE' })}
-              disabled={endPlacedCount < totalPairs || totalPairs === 0}
-              className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap self-start sm:self-auto ${
-                totalPairs > 0 && endPlacedCount === totalPairs
-                  ? 'bg-[#D6336C] hover:bg-[#b82759] text-white cursor-pointer shadow-[0_0_20px_rgba(214,51,108,0.35)]'
+              data-testid="check-matches-btn"
+              onClick={() => dispatch({ type: 'SUBMIT_CHECK' })}
+              disabled={!canCheckMatches}
+              className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap self-start sm:self-auto ${
+                canCheckMatches
+                  ? 'bg-[#F87B03] hover:bg-[#FFA956] text-black cursor-pointer shadow-[0_0_22px_rgba(248,123,3,0.38)]'
                   : 'bg-[#1D181B] text-neutral-400 border border-white/10 cursor-not-allowed'
               }`}
             >
-              Reveal matches
+              {isResolvingBounce ? (
+                <span>Checking matches...</span>
+              ) : (
+                <>
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                  <span>Check My Matches</span>
+                </>
+              )}
             </button>
           )}
         </section>
 
+        {/* Encouraging Multi-Round Check Feedback Banner */}
+        {checkFeedbackBannerText && (
+          <section
+            aria-live="polite"
+            data-testid="check-feedback-banner"
+            className={`rounded-xl border px-4 py-3 flex items-center gap-3 text-sm font-medium transition-colors ${
+              round.lastCheckSummary && round.lastCheckSummary.totalLocked > 0
+                ? 'bg-[#171A16] border-[#FFD180]/40 text-white shadow-[0_0_20px_rgba(248,123,3,0.14)]'
+                : 'bg-[#1D1216] border-[#D6336C]/50 text-[#FFD5E4] shadow-[0_0_20px_rgba(214,51,108,0.16)]'
+            }`}
+          >
+            <Sparkles
+              className={`w-4 h-4 shrink-0 ${
+                round.lastCheckSummary && round.lastCheckSummary.totalLocked > 0
+                  ? 'text-[#F87B03]'
+                  : 'text-[#D6336C]'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{checkFeedbackBannerText}</span>
+          </section>
+        )}
+
         {/* Inline Summary Banner (when round is complete and ResultsModal was dismissed to inspect board) */}
-        {isEndRevealFinished && round.endScore && (
+        {round.isComplete && (
           <section
             aria-live="polite"
             data-testid="round-summary"
-            className="rounded-xl bg-[#191316] border border-[#FFD180]/40 shadow-[0_0_28px_rgba(214,51,108,0.2)] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            className="rounded-xl bg-[#161D17] border border-[#22C55E]/45 shadow-[0_0_28px_rgba(34,197,94,0.18)] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
             <div>
               <h2 className="font-display text-3xl uppercase leading-none text-[#FFD180] tabular-nums">
-                {round.endScore.score === totalPairs
-                  ? `✦ All ${totalPairs} Matched`
-                  : `✦ You Scored ${round.endScore.score} / ${totalPairs}`}
+                ✦ All {totalPairs} Matched
               </h2>
               <p className="text-sm text-neutral-200 mt-1 tabular-nums">
-                {round.endScore.score === totalPairs
-                  ? 'Full house — every teacher matched to their Christmas tree.'
-                  : 'Every tree’s true teacher and festive story is unlocked below.'}
+                {round.roundAttempts === 1
+                  ? 'First-Try Showstopper! Every teacher matched cleanly in 1 round.'
+                  : `Solved in ${round.roundAttempts} rounds — every tree’s story is unlocked below.`}
               </p>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
@@ -532,7 +580,7 @@ export default function App() {
                 type="button"
                 onClick={() => startNewRound(roster)}
                 data-start="true"
-                className="px-5 py-2.5 min-h-[44px] rounded-lg bg-white hover:bg-[#FFD180] text-black text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+                className="px-5 py-2.5 min-h-[44px] rounded-lg bg-[#F87B03] hover:bg-[#FFA956] text-black text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
                 Play again
               </button>
@@ -564,7 +612,9 @@ export default function App() {
                 <span className="text-xs text-neutral-400 text-right truncate">
                   {selectedTeacher
                     ? `Placing: ${selectedTeacher.name}`
-                    : 'Tap or drag a portrait'}
+                    : lockedCount > 0 && !round.isComplete
+                      ? `${totalPairs - lockedCount} left to match`
+                      : 'Tap or drag a portrait'}
                 </span>
               </div>
 
@@ -574,8 +624,8 @@ export default function App() {
                     key={teacher.id}
                     teacher={teacher}
                     isSelected={round.selectedTeacherId === teacher.id}
-                    isMatched={false}
-                    isLocked={isEndChecked}
+                    isMatched={lockedTeacherIds.has(teacher.id)}
+                    isInteractionBlocked={round.isComplete || isResolvingBounce}
                     placedTreeLabel={placedTreeByTeacherId[teacher.id]}
                     pairNumber={pairNumberByTeacherId[teacher.id]}
                     onSelect={handleSelectTeacher}
@@ -596,34 +646,35 @@ export default function App() {
                   Christmas Trees
                 </h2>
                 <span className="text-xs text-[#FFA956]/85 text-right truncate">
-                  {!round.endScore && endPlacedCount < totalPairs
-                    ? `Place all ${totalPairs} · Tap zoom to inspect`
+                  {!round.isComplete && pairedCount < totalPairs
+                    ? `Pair all ${totalPairs} · Tap zoom to inspect`
                     : 'Tap zoom to inspect ornaments'}
                 </span>
               </div>
 
               <div className={`grid gap-3.5 sm:gap-4 ${treeGridCols}`}>
-                {round.shuffledTrees.map((tree, idx) => {
-                  const placedTeacherId = round.endPlacements[tree.id];
+                {round.shuffledTrees.map((tree) => {
+                  const lockedTeacherId = round.lockedMatches[tree.id];
+                  const draftTeacherId = round.draftPlacements[tree.id];
                   return (
                     <TreeCard
                       key={tree.id}
                       tree={tree}
-                      mode="end-of-round"
                       canAcceptSelection={Boolean(round.selectedTeacherId)}
                       isDragTarget={dragOverTreeId === tree.id}
-                      placedTeacher={
-                        placedTeacherId ? teachersById[placedTeacherId] : undefined
+                      isInteractionBlocked={round.isComplete || isResolvingBounce}
+                      matchedTeacher={
+                        lockedTeacherId ? teachersById[lockedTeacherId] : undefined
                       }
-                      correctTeacher={correctTeacherByTreeId[tree.id]}
+                      placedTeacher={
+                        !lockedTeacherId && draftTeacherId
+                          ? teachersById[draftTeacherId]
+                          : undefined
+                      }
+                      bouncingWrong={round.bouncingWrongTrees[tree.id]}
                       pairNumber={pairNumberByTreeId[tree.id]}
-                      wrongFeedback={round.wrongFeedbackByTree[tree.id]}
-                      endOfRoundCorrect={round.endScore?.resultsByTreeId[tree.id]}
-                      isChecked={isEndChecked}
-                      isRevealed={isEndChecked && idx < revealedCount}
                       onSelectTree={handleSelectTree}
                       onInspectTree={handleInspectTree}
-                      onRetryWrong={(id) => dispatch({ type: 'RETRY_WRONG', treeId: id })}
                       onRemovePlaced={(id) =>
                         dispatch({ type: 'REMOVE_PLACED', treeId: id })
                       }
@@ -663,14 +714,14 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Mobile One-Thumb Sticky Placing / Ready-to-Reveal Prompt (no backdrop-blur for smooth mobile performance) */}
+      {/* Mobile One-Thumb Sticky Placing / Ready-to-Check Prompt (no backdrop-blur for smooth mobile performance) */}
       {selectedTeacher ? (
         <div
           data-testid="mobile-placing-bar"
           className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#171215] border-t-2 border-[#D6336C] shadow-[0_-6px_24px_rgba(0,0,0,0.6)] px-4 py-2.5 flex items-center justify-between gap-3"
         >
           <p className="text-xs leading-snug font-semibold text-white">
-            Placing: <span className="text-[#FFD180]">{selectedTeacher.name}</span> — tap a tree or tap again to cancel
+            Placing: <span className="text-[#FFD180]">{selectedTeacher.name}</span> — tap an open tree or tap again to cancel
           </p>
           <button
             type="button"
@@ -681,22 +732,20 @@ export default function App() {
           </button>
         </div>
       ) : (
-        totalPairs > 0 &&
-        endPlacedCount === totalPairs &&
-        !round.endScore && (
+        canCheckMatches && (
           <div
-            data-testid="mobile-reveal-bar"
-            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#171215] border-t-2 border-[#D6336C] shadow-[0_-6px_24px_rgba(0,0,0,0.6)] px-4 py-2.5 flex items-center justify-between gap-3"
+            data-testid="mobile-check-bar"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#171215] border-t-2 border-[#F87B03] shadow-[0_-6px_24px_rgba(0,0,0,0.6)] px-4 py-2.5 flex items-center justify-between gap-3"
           >
             <p className="text-xs leading-snug font-semibold text-white">
-              All <span className="text-[#FFD180]">{totalPairs} teachers</span> placed!
+              All <span className="text-[#FFD180]">{totalPairs} trees</span> paired!
             </p>
             <button
               type="button"
-              onClick={() => dispatch({ type: 'CHECK_SCORE' })}
-              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-xs font-bold text-white shrink-0 cursor-pointer"
+              onClick={() => dispatch({ type: 'SUBMIT_CHECK' })}
+              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#F87B03] hover:bg-[#FFA956] text-xs font-bold text-black shrink-0 cursor-pointer"
             >
-              Reveal matches
+              Check My Matches
             </button>
           </div>
         )
@@ -710,7 +759,7 @@ export default function App() {
         onClose={handleCloseLightbox}
       />
 
-      {/* End-of-Round / Victory Share & Personal Bests Modal */}
+      {/* Multi-Round Victory Share & Personal Bests Modal */}
       <ResultsModal
         isOpen={isResultsOpen}
         round={round}

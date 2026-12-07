@@ -4,9 +4,8 @@ import {
   assignTreeWithSwap,
   buildRosterFromPublishedData,
   buildShuffledBoard,
-  calculateEndOfRoundScore,
   createInitialRoundState,
-  evaluateInstantGuess,
+  isTeacherCorrectForTree,
   parseRosterImport,
   placeTeacherOnTree,
   removeTeacherFromTree,
@@ -40,6 +39,7 @@ import {
 } from '../utils/hostGate';
 import {
   buildEmojiGrid,
+  buildRoundRows,
   buildShareSummary,
   computeNextPersonalBests,
   EMPTY_PERSONAL_BESTS,
@@ -70,13 +70,13 @@ const FIXTURE_ROSTER: RosterConfig = {
   seasonTitle: 'Ceroc Christmas Party 2026',
 };
 
-test('evaluateInstantGuess returns true only for the assigned tree', () => {
-  assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'teacher-1', 'tree-1'), true);
-  assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'teacher-1', 'tree-2'), false);
-  assert.equal(evaluateInstantGuess(FIXTURE_TEACHERS, 'missing', 'tree-1'), false);
+test('isTeacherCorrectForTree returns true only for the assigned tree', () => {
+  assert.equal(isTeacherCorrectForTree(FIXTURE_TEACHERS, 'teacher-1', 'tree-1'), true);
+  assert.equal(isTeacherCorrectForTree(FIXTURE_TEACHERS, 'teacher-1', 'tree-2'), false);
+  assert.equal(isTeacherCorrectForTree(FIXTURE_TEACHERS, 'missing', 'tree-1'), false);
 });
 
-test('placeTeacherOnTree moves a teacher cleanly and swaps when moving between occupied trees', () => {
+test('placeTeacherOnTree moves a teacher cleanly and swaps when moving between occupied open trees', () => {
   let placements: Record<string, string> = {};
   placements = placeTeacherOnTree(placements, 'teacher-1', 'tree-2');
   assert.deepEqual(placements, { 'tree-2': 'teacher-1' });
@@ -94,22 +94,6 @@ test('placeTeacherOnTree moves a teacher cleanly and swaps when moving between o
 
   placements = removeTeacherFromTree(placements, 'tree-3');
   assert.deepEqual(placements, { 'tree-1': 'teacher-2' });
-});
-
-test('calculateEndOfRoundScore totals exact matches out of total teachers', () => {
-  const placements: Record<string, string> = {
-    'tree-1': 'teacher-1',
-    'tree-2': 'teacher-2',
-    'tree-3': 'teacher-3',
-    'tree-4': 'teacher-4',
-    'tree-5': 'teacher-5',
-    'tree-6': 'teacher-1',
-  };
-  const result = calculateEndOfRoundScore(FIXTURE_TEACHERS, FIXTURE_TREES, placements);
-  assert.equal(result.score, 5);
-  assert.equal(result.total, 6);
-  assert.equal(result.resultsByTreeId['tree-1'], true);
-  assert.equal(result.resultsByTreeId['tree-6'], false);
 });
 
 test('assignTreeWithSwap swaps assigned trees between two teachers', () => {
@@ -154,64 +138,111 @@ test('validateRoster supports 1+ pairs and rejects empty or duplicate assignment
   assert.ok(invalid.errors.length > 0);
 });
 
-test('roundReducer tracks first-try accuracy, prevents double-counting, and resets cleanly across 50 rounds', () => {
-  let state = createInitialRoundState(FIXTURE_ROSTER, 'instant');
+test('roundReducer locks correct matches, bounces only wrong guesses back, and ignores incomplete checks', () => {
+  let state = createInitialRoundState(FIXTURE_ROSTER);
 
-  // Rapid double-tap on the same correct pair should count as 1 attempt, not 2
+  // Incomplete board cannot submit
   state = roundReducer(state, {
     type: 'PAIR_TEACHER_TREE',
     teacherId: 'teacher-1',
     treeId: 'tree-1',
   });
-  state = roundReducer(state, {
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+  assert.equal(state.roundAttempts, 0);
+
+  // Place 4 right (1,2,3,4) and swap 5 & 6 wrong
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-2', treeId: 'tree-2' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-3', treeId: 'tree-3' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-4', treeId: 'tree-4' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-6', treeId: 'tree-5' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-5', treeId: 'tree-6' });
+
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+  assert.equal(state.roundAttempts, 1);
+  assert.equal(state.isComplete, false);
+  assert.equal(state.lastOutcome, 'match');
+  assert.equal(Object.keys(state.lockedMatches).length, 4);
+  assert.equal(state.lockedMatches['tree-1'], 'teacher-1');
+  assert.equal(state.lockedMatches['tree-4'], 'teacher-4');
+  // Wrong trees are temporarily held in bouncingWrongTrees + draftPlacements for 900ms highlight
+  assert.equal(Object.keys(state.bouncingWrongTrees).length, 2);
+  assert.equal(state.bouncingWrongTrees['tree-5']?.teacherId, 'teacher-6');
+  assert.equal(state.bouncingWrongTrees['tree-6']?.teacherId, 'teacher-5');
+  assert.equal(state.lastCheckSummary?.totalLocked, 4);
+  assert.equal(state.lastCheckSummary?.missedCount, 2);
+
+  // During 900ms bounce resolution, interactions are ignored
+  const frozenState = roundReducer(state, {
     type: 'PAIR_TEACHER_TREE',
-    teacherId: 'teacher-1',
+    teacherId: 'teacher-5',
+    treeId: 'tree-5',
+  });
+  assert.equal(frozenState, state);
+
+  // After bounce clears, ONLY wrong guesses are removed while locked matches remain intact
+  state = roundReducer(state, { type: 'CLEAR_BOUNCED_TREES' });
+  assert.deepEqual(state.bouncingWrongTrees, {});
+  assert.deepEqual(state.draftPlacements, {});
+  assert.equal(Object.keys(state.lockedMatches).length, 4);
+
+  // Locked teachers and locked trees cannot be overwritten or removed
+  const blockedPair = roundReducer(state, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-5',
     treeId: 'tree-1',
   });
-  assert.equal(state.instantAttempts, 1);
-  assert.equal(state.firstTryByTreeId['tree-1'], true);
-  assert.equal(Object.keys(state.instantMatches).length, 1);
+  assert.equal(blockedPair.lockedMatches['tree-1'], 'teacher-1');
+  assert.equal(blockedPair.draftPlacements['tree-1'], undefined);
 
-  // Wrong guess on tree-3 marks tree-3 as non-first-try when later matched
-  state = roundReducer(state, {
-    type: 'PAIR_TEACHER_TREE',
-    teacherId: 'teacher-2',
-    treeId: 'tree-3',
-  });
-  const firstSeq = state.wrongFeedbackByTree['tree-3']?.attemptSeq;
-  state = roundReducer(state, {
-    type: 'PAIR_TEACHER_TREE',
-    teacherId: 'teacher-2',
-    treeId: 'tree-3',
-  });
-  const secondSeq = state.wrongFeedbackByTree['tree-3']?.attemptSeq;
-  assert.equal(firstSeq, 2);
-  assert.equal(secondSeq, 3);
+  // Fix remaining 2 teachers and submit round 2 -> completes round
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-5', treeId: 'tree-5' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-6', treeId: 'tree-6' });
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+  assert.equal(state.roundAttempts, 2);
+  assert.equal(state.isComplete, true);
+  assert.equal(state.lastOutcome, 'win');
+  assert.equal(Object.keys(state.lockedMatches).length, 6);
+  assert.deepEqual(state.draftPlacements, {});
+  assert.equal(state.roundHistory.length, 2);
+});
 
-  state = roundReducer(state, {
-    type: 'PAIR_TEACHER_TREE',
-    teacherId: 'teacher-3',
-    treeId: 'tree-3',
-  });
-  assert.equal(state.firstTryByTreeId['tree-3'], false);
+test('roundReducer handles 0-locked round cleanly and resets across 50 rapid rounds', () => {
+  let state = createInitialRoundState(FIXTURE_ROSTER);
+  // All 6 placed on wrong trees
+  for (let i = 0; i < 6; i++) {
+    state = roundReducer(state, {
+      type: 'PAIR_TEACHER_TREE',
+      teacherId: `teacher-${i + 1}`,
+      treeId: `tree-${((i + 1) % 6) + 1}`,
+    });
+  }
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+  assert.equal(state.roundAttempts, 1);
+  assert.equal(state.lastOutcome, 'wrong');
+  assert.equal(Object.keys(state.lockedMatches).length, 0);
+  assert.equal(Object.keys(state.bouncingWrongTrees).length, 6);
+  assert.equal(state.lastCheckSummary?.totalLocked, 0);
 
-  // 50 rapid reset rounds leave zero leaked selections or matches
+  state = roundReducer(state, { type: 'CLEAR_BOUNCED_TREES' });
+  assert.deepEqual(state.draftPlacements, {});
+
+  // 50 rapid reset rounds leave zero leaked selections, locked matches, or history
   for (let i = 0; i < 50; i++) {
     state = roundReducer(state, {
       type: 'RESET_ROUND',
       roster: FIXTURE_ROSTER,
-      mode: i % 2 === 0 ? 'end-of-round' : 'instant',
     });
   }
   assert.equal(state.selectedTeacherId, null);
-  assert.equal(state.instantAttempts, 0);
-  assert.deepEqual(state.instantMatches, {});
-  assert.deepEqual(state.firstTryByTreeId, {});
-  assert.deepEqual(state.endPlacements, {});
-  assert.equal(state.endScore, null);
+  assert.equal(state.roundAttempts, 0);
+  assert.deepEqual(state.lockedMatches, {});
+  assert.deepEqual(state.draftPlacements, {});
+  assert.deepEqual(state.bouncingWrongTrees, {});
+  assert.deepEqual(state.roundHistory, []);
+  assert.equal(state.isComplete, false);
 });
 
-test('roundReducer handles 12 pairs cleanly in end-of-round mode', () => {
+test('roundReducer handles 12 pairs cleanly on first-try victory', () => {
   const twelveTrees: TreeEntry[] = Array.from({ length: 12 }, (_, idx) => ({
     id: `t-${idx + 1}`,
     label: `Tree ${idx + 1}`,
@@ -229,7 +260,7 @@ test('roundReducer handles 12 pairs cleanly in end-of-round mode', () => {
     badgeLogoUrl: '',
   };
 
-  let state = createInitialRoundState(bigRoster, 'end-of-round');
+  let state = createInitialRoundState(bigRoster);
   for (let i = 0; i < 12; i++) {
     state = roundReducer(state, {
       type: 'PAIR_TEACHER_TREE',
@@ -237,31 +268,48 @@ test('roundReducer handles 12 pairs cleanly in end-of-round mode', () => {
       treeId: `t-${i + 1}`,
     });
   }
-  state = roundReducer(state, { type: 'CHECK_SCORE' });
-  assert.equal(state.endScore?.score, 12);
-  assert.equal(state.endScore?.total, 12);
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+  assert.equal(state.isComplete, true);
+  assert.equal(state.roundAttempts, 1);
+  assert.equal(Object.keys(state.lockedMatches).length, 12);
+
+  const summary = buildShareSummary(state);
+  assert.equal(summary.isFirstTry, true);
+  assert.equal(summary.headline, 'Solved in 1 Round — First-Try Showstopper!');
 });
 
-test('buildEmojiGrid, buildShareSummary, and computeNextPersonalBests produce spoiler-free output', () => {
-  let state = createInitialRoundState(FIXTURE_ROSTER, 'instant');
-  // 1 wrong guess on tree-2, then complete all 6
-  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-1', treeId: 'tree-2' });
-  for (let i = 1; i <= 6; i++) {
-    state = roundReducer(state, {
-      type: 'PAIR_TEACHER_TREE',
-      teacherId: `teacher-${i}`,
-      treeId: `tree-${i}`,
-    });
-  }
+test('buildRoundRows, buildEmojiGrid, buildShareSummary, and computeNextPersonalBests produce spoiler-free multi-round output', () => {
+  let state = createInitialRoundState(FIXTURE_ROSTER);
+
+  // Round 1: 4 correct, 2 wrong
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-1', treeId: 'tree-1' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-2', treeId: 'tree-2' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-3', treeId: 'tree-3' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-4', treeId: 'tree-4' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-6', treeId: 'tree-5' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-5', treeId: 'tree-6' });
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+  state = roundReducer(state, { type: 'CLEAR_BOUNCED_TREES' });
+
+  // Round 2: fix remaining 2
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-5', treeId: 'tree-5' });
+  state = roundReducer(state, { type: 'PAIR_TEACHER_TREE', teacherId: 'teacher-6', treeId: 'tree-6' });
+  state = roundReducer(state, { type: 'SUBMIT_CHECK' });
+
+  const rows = buildRoundRows(state);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]?.includes('🟢'), true);
+  assert.equal(rows[0]?.includes('🟠'), true);
+  assert.equal(rows[1], '🟢🟢🟢🟢🟢🟢');
+
   const grid = buildEmojiGrid(state);
-  assert.equal(Array.from(grid).length, 6);
-  assert.equal(grid.includes('🟢'), true);
-  assert.equal(grid.includes('🟠'), true);
+  assert.equal(grid.split('\n').length, 2);
 
   const summary = buildShareSummary(state, 'https://example.test/ceroc');
-  assert.equal(summary.score, 5);
+  assert.equal(summary.roundsTaken, 2);
   assert.equal(summary.total, 6);
-  assert.ok(summary.shareText.includes('5/6 First Try!'));
+  assert.equal(summary.headline, 'Solved in 2 Rounds!');
+  assert.ok(summary.shareText.includes('All 6 Matched in 2 Rounds!'));
   assert.ok(summary.shareText.includes('https://example.test/ceroc'));
   // Ensure spoiler-free: no teacher names inside shareText
   assert.equal(summary.shareText.includes('Sophie Bennett'), false);
@@ -269,8 +317,9 @@ test('buildEmojiGrid, buildShareSummary, and computeNextPersonalBests produce sp
   const bestUpdate = computeNextPersonalBests(EMPTY_PERSONAL_BESTS, state);
   assert.equal(bestUpdate.isNewBest, true);
   assert.equal(bestUpdate.next.roundsPlayed, 1);
-  assert.equal(bestUpdate.next.bestScoreLabel, '5/6');
-  assert.equal(bestUpdate.next.bestAccuracyPct, 83);
+  assert.equal(bestUpdate.next.bestRounds, 2);
+  assert.equal(bestUpdate.next.bestScoreLabel, '2 Rounds');
+  assert.equal(bestUpdate.next.firstTryWins, 0);
 });
 
 test('serializeRosterExport and parseRosterImport round-trip cleanly and reject invalid JSON', () => {
@@ -371,25 +420,6 @@ test('formatFestiveTreeLabel converts generic Tree N labels and preserves custom
   assert.equal(formatFestiveTreeLabel('tree 12'), 'Festive Tree #12');
   assert.equal(formatFestiveTreeLabel('Hallway Pine'), 'Hallway Pine');
   assert.equal(formatFestiveTreeLabel(''), 'Festive Tree');
-});
-
-test('createInitialRoundState defaults to end-of-round mode and produces end-of-round share summary', () => {
-  let state = createInitialRoundState(FIXTURE_ROSTER);
-  assert.equal(state.mode, 'end-of-round');
-
-  for (let i = 1; i <= 6; i++) {
-    state = roundReducer(state, {
-      type: 'PAIR_TEACHER_TREE',
-      teacherId: `teacher-${i}`,
-      treeId: `tree-${i}`,
-    });
-  }
-  state = roundReducer(state, { type: 'CHECK_SCORE' });
-  const summary = buildShareSummary(state, 'https://example.test/ceroc');
-  assert.equal(summary.score, 6);
-  assert.equal(summary.total, 6);
-  assert.equal(summary.headline, '6/6 Matched');
-  assert.equal(summary.emojiGrid, '🟢🟢🟢🟢🟢🟢');
 });
 
 test('publishedGameData.json resolves bundled assets and relative uploads/ paths with BASE_URL', () => {

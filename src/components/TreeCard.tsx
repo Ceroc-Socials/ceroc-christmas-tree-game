@@ -1,26 +1,21 @@
-import { Check, RotateCcw, X, ZoomIn } from 'lucide-react';
+import { Check, X, ZoomIn } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { GameMode, InstantWrongFeedback, TeacherEntry, TreeEntry } from '../game/types';
+import { TeacherEntry, TreeEntry, WrongBounceEntry } from '../game/types';
 import { formatFestiveTreeLabel } from '../utils/assetPaths';
 import { SparkleBurst } from './AmbientBackdrop';
 import { ResilientImage } from './ResilientImage';
 
 interface TreeCardProps {
   tree: TreeEntry;
-  mode: GameMode;
   canAcceptSelection: boolean;
   isDragTarget: boolean;
+  isInteractionBlocked: boolean;
   matchedTeacher?: TeacherEntry;
   placedTeacher?: TeacherEntry;
-  correctTeacher?: TeacherEntry;
+  bouncingWrong?: WrongBounceEntry;
   pairNumber?: number;
-  wrongFeedback?: InstantWrongFeedback;
-  endOfRoundCorrect?: boolean;
-  isChecked: boolean;
-  isRevealed: boolean;
   onSelectTree: (treeId: string) => void;
   onInspectTree: (treeId: string, opener: HTMLButtonElement) => void;
-  onRetryWrong: (treeId: string) => void;
   onRemovePlaced: (treeId: string) => void;
   onDragStartPlaced: (e: DragEvent<HTMLElement>, teacherId: string) => void;
   onDragEndPlaced: () => void;
@@ -31,20 +26,15 @@ interface TreeCardProps {
 
 export function TreeCard({
   tree,
-  mode,
   canAcceptSelection,
   isDragTarget,
+  isInteractionBlocked,
   matchedTeacher,
   placedTeacher,
-  correctTeacher,
+  bouncingWrong,
   pairNumber,
-  wrongFeedback,
-  endOfRoundCorrect,
-  isChecked,
-  isRevealed,
   onSelectTree,
   onInspectTree,
-  onRetryWrong,
   onRemovePlaced,
   onDragStartPlaced,
   onDragEndPlaced,
@@ -52,73 +42,67 @@ export function TreeCard({
   onDragLeave,
   onDrop,
 }: TreeCardProps) {
-  const isLocked = mode === 'instant' ? Boolean(matchedTeacher) : isChecked;
-  const hasWrongFeedback = mode === 'instant' && Boolean(wrongFeedback) && !matchedTeacher;
-  const showEndOutcome = mode === 'end-of-round' && isChecked && isRevealed;
+  const isLocked = Boolean(matchedTeacher);
+  const isBouncingWrong = Boolean(bouncingWrong) && !isLocked;
+  const isDisabled = isLocked || isInteractionBlocked;
 
-  const isCelebratedMatch =
-    (mode === 'instant' && Boolean(matchedTeacher)) ||
-    (showEndOutcome && Boolean(endOfRoundCorrect));
-
-  const prevCelebratedRef = useRef(isCelebratedMatch);
+  const prevMatchedRef = useRef(isLocked);
   const [burstKey, setBurstKey] = useState(0);
   const [showBurst, setShowBurst] = useState(false);
 
   useEffect(() => {
-    if (isCelebratedMatch && !prevCelebratedRef.current) {
+    if (isLocked && !prevMatchedRef.current) {
       setBurstKey((k) => k + 1);
       setShowBurst(true);
       const timerId = window.setTimeout(() => setShowBurst(false), 820);
-      prevCelebratedRef.current = isCelebratedMatch;
+      prevMatchedRef.current = isLocked;
       return () => window.clearTimeout(timerId);
     }
-    if (!isCelebratedMatch) {
+    if (!isLocked) {
       setShowBurst(false);
     }
-    prevCelebratedRef.current = isCelebratedMatch;
-  }, [isCelebratedMatch]);
+    prevMatchedRef.current = isLocked;
+  }, [isLocked]);
 
   const festiveDisplayLabel = formatFestiveTreeLabel(tree.label);
   const badgeIsBerry = (pairNumber ?? 1) % 2 === 1;
 
   let surfaceClass =
     'bg-[#171316] border-[rgba(255,215,160,0.14)] hover:border-[#FFA956]/45 hover:shadow-[0_0_22px_rgba(248,123,3,0.18)]';
-  if (isDragTarget && !isLocked) {
+  if (isLocked) {
+    surfaceClass =
+      'bg-[#141C17] border-[#FFD180]/60 ring-2 ring-[#22C55E]/70 shadow-[0_0_24px_rgba(34,197,94,0.2)]';
+  } else if (isBouncingWrong) {
+    surfaceClass =
+      'bg-[#1E1217] border-[#D6336C]/85 ring-2 ring-[#D6336C] shadow-[0_0_26px_rgba(214,51,108,0.3)] animate-shake';
+  } else if (isDragTarget && !isDisabled) {
     surfaceClass =
       'bg-[#231914] border-[#FFD180]/70 ring-2 ring-[#F87B03] shadow-[0_0_28px_rgba(248,123,3,0.3)]';
-  } else if (mode === 'instant' && matchedTeacher) {
-    surfaceClass =
-      'bg-[#1B1417] border-[#FFD180]/50 ring-2 ring-[#F87B03] shadow-[0_0_24px_rgba(248,123,3,0.22)]';
-  } else if (hasWrongFeedback) {
-    surfaceClass =
-      'bg-[#1E1217] border-[#D6336C]/70 ring-2 ring-[#D6336C] animate-shake';
-  } else if (showEndOutcome) {
-    surfaceClass = endOfRoundCorrect
-      ? 'bg-[#1B1417] border-[#FFD180]/55 ring-2 ring-[#F87B03] shadow-[0_0_22px_rgba(248,123,3,0.2)]'
-      : 'bg-[#1D1216] border-[#D6336C]/70 ring-2 ring-[#D6336C]';
-  } else if (mode === 'end-of-round' && placedTeacher) {
-    surfaceClass = canAcceptSelection
+  } else if (placedTeacher) {
+    surfaceClass = canAcceptSelection && !isDisabled
       ? 'bg-[#1C1518] border-[#FFA956]/60 ring-2 ring-[#F87B03]/85 hover:ring-[#FFA956]'
       : 'bg-[#191417] border-[#FFA956]/45 ring-1 ring-[#FFA956]/60';
-  } else if (canAcceptSelection && !isLocked) {
+  } else if (canAcceptSelection && !isDisabled) {
     surfaceClass =
       'bg-[#191417] border-[#F87B03]/55 ring-1 ring-[#D6336C]/65 hover:ring-2 hover:ring-[#F87B03] hover:shadow-[0_0_24px_rgba(214,51,108,0.24)]';
   }
 
-  const unlockedFunFact =
-    mode === 'instant'
-      ? matchedTeacher?.funFact
-      : showEndOutcome
-        ? correctTeacher?.funFact
-        : undefined;
+  // Reveal funFact caption ONLY when the tree is permanently locked in as a confirmed match
+  const unlockedFunFact = matchedTeacher?.funFact;
 
   return (
     <div
-      key={hasWrongFeedback && wrongFeedback ? `wrong-${wrongFeedback.attemptSeq}` : 'steady'}
-      onDragOver={(e) => onDragOver(e, tree.id)}
+      key={isBouncingWrong && bouncingWrong ? `bounce-${bouncingWrong.attemptSeq}` : 'steady'}
+      onDragOver={(e) => {
+        if (!isDisabled) onDragOver(e, tree.id);
+      }}
       onDragLeave={() => onDragLeave(tree.id)}
-      onDrop={(e) => onDrop(e, tree.id)}
+      onDrop={(e) => {
+        if (!isDisabled) onDrop(e, tree.id);
+      }}
       data-testid={`tree-card-${tree.id}`}
+      data-locked={isLocked ? 'true' : 'false'}
+      data-bouncing={isBouncingWrong ? 'true' : 'false'}
       className={`relative flex flex-col rounded-xl border transition-all duration-200 ${surfaceClass}`}
     >
       {showBurst && <SparkleBurst key={burstKey} variant="card" />}
@@ -128,22 +112,22 @@ export function TreeCard({
         <button
           type="button"
           onClick={() => {
-            if (!isLocked) onSelectTree(tree.id);
+            if (!isDisabled) onSelectTree(tree.id);
           }}
-          disabled={isLocked}
+          disabled={isDisabled}
           aria-label={
             matchedTeacher
               ? `${tree.label}, matched with ${matchedTeacher.name}`
               : placedTeacher
-                ? canAcceptSelection && !isChecked
+                ? canAcceptSelection && !isDisabled
                   ? `Swap selected teacher onto ${tree.label} (currently ${placedTeacher.name})`
-                  : `${tree.label}, paired with ${placedTeacher.name}`
-                : canAcceptSelection
+                  : `${tree.label}, provisionally paired with ${placedTeacher.name}`
+                : canAcceptSelection && !isDisabled
                   ? `Place selected teacher on ${tree.label}`
                   : `${tree.label}`
           }
           className={`group relative w-full h-full block text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F87B03] ${
-            isLocked ? 'cursor-default' : 'cursor-pointer'
+            isDisabled ? 'cursor-default' : 'cursor-pointer'
           }`}
         >
           <ResilientImage
@@ -151,7 +135,7 @@ export function TreeCard({
             alt={tree.label}
             fallbackLabel={tree.label}
             className={`w-full h-full object-cover object-center transition-transform duration-200 ${
-              !isLocked ? 'group-hover:scale-[1.02]' : ''
+              !isDisabled ? 'group-hover:scale-[1.02]' : ''
             }`}
           />
 
@@ -160,30 +144,48 @@ export function TreeCard({
             className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#171316]/90 via-[#171316]/30 to-transparent"
           />
 
-          {canAcceptSelection && !isLocked && !hasWrongFeedback && (
+          {canAcceptSelection && !isDisabled && !isBouncingWrong && (
             <div className="absolute inset-0 bg-[#D6336C]/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
               <span className="text-xs font-bold uppercase tracking-wider bg-[#F87B03] text-black px-3 py-1.5 rounded-full shadow-md">
-                {placedTeacher ? 'Tap to swap' : 'Tap to match'}
+                {placedTeacher ? 'Tap to swap' : 'Tap to pair'}
               </span>
             </div>
           )}
         </button>
 
-        {/* Numbered festive pill badge for matched or placed pairs */}
-        {pairNumber !== undefined && (matchedTeacher || placedTeacher) && (
+        {/* Locked-in celebratory badge vs provisional Pair #N badge */}
+        {matchedTeacher ? (
           <span
-            data-testid={`tree-pair-badge-${tree.id}`}
-            className={`absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider shadow-md ${
-              badgeIsBerry
-                ? 'bg-[#D6336C] text-white'
-                : 'bg-[#F87B03] text-black'
-            }`}
+            data-testid={`tree-matched-badge-${tree.id}`}
+            className="absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider shadow-md bg-[#16311F]/95 text-[#4ADE80] border border-[#22C55E]/60"
           >
-            <span aria-hidden="true" className={badgeIsBerry ? 'text-[#FFD180]' : 'text-black'}>
-              ✦
-            </span>
-            {mode === 'instant' ? `Match #${pairNumber}` : `Pair #${pairNumber}`}
+            <Check className="w-3 h-3 text-[#4ADE80]" aria-hidden="true" />
+            MATCHED
           </span>
+        ) : (
+          pairNumber !== undefined &&
+          placedTeacher && (
+            <span
+              data-testid={`tree-pair-badge-${tree.id}`}
+              className={`absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider shadow-md ${
+                isBouncingWrong
+                  ? 'bg-[#D6336C] text-white'
+                  : badgeIsBerry
+                    ? 'bg-[#D6336C] text-white'
+                    : 'bg-[#F87B03] text-black'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={
+                  isBouncingWrong || badgeIsBerry ? 'text-[#FFD180]' : 'text-black'
+                }
+              >
+                ✦
+              </span>
+              {isBouncingWrong ? 'Try again' : `Pair #${pairNumber}`}
+            </span>
+          )
         )}
 
         {/* Discrete Magnifying-Glass Lightbox Trigger (44x44 touch target) */}
@@ -206,47 +208,32 @@ export function TreeCard({
       <div className="px-3 py-2.5 flex flex-col gap-1.5 rounded-b-[11px]">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h3 className="font-display text-lg sm:text-[21px] leading-none uppercase text-white flex items-center gap-1.5 min-w-0">
-            <span aria-hidden="true" className="text-[#FFD180] text-xs sm:text-sm leading-none shrink-0">
+            <span
+              aria-hidden="true"
+              className="text-[#FFD180] text-xs sm:text-sm leading-none shrink-0"
+            >
               ✦
             </span>
             <span>{festiveDisplayLabel}</span>
           </h3>
-          {mode === 'instant' && matchedTeacher && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#FFD180] shrink-0">
-              <Check className="w-3.5 h-3.5 text-[#F87B03]" aria-hidden="true" />
-              Matched
+          {matchedTeacher && (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#4ADE80] shrink-0">
+              <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
+              Locked
             </span>
           )}
-          {mode === 'end-of-round' && isChecked && !isRevealed && (
-            <span className="text-xs font-semibold text-neutral-400 shrink-0">
-              Checking...
-            </span>
-          )}
-          {showEndOutcome && (
-            <span
-              className={`inline-flex items-center gap-1 text-xs font-semibold shrink-0 ${
-                endOfRoundCorrect ? 'text-[#FFD180]' : 'text-[#FF8BB4]'
-              }`}
-            >
-              {endOfRoundCorrect ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-[#F87B03]" aria-hidden="true" />
-                  Correct
-                </>
-              ) : (
-                <>
-                  <X className="w-3.5 h-3.5 text-[#D6336C]" aria-hidden="true" />
-                  {correctTeacher ? `Was ${correctTeacher.name}` : 'Incorrect'}
-                </>
-              )}
+          {isBouncingWrong && (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#FF8BB4] shrink-0">
+              <X className="w-3.5 h-3.5 text-[#D6336C]" aria-hidden="true" />
+              Not this tree
             </span>
           )}
         </div>
 
-        {/* Instant Check: Matched Teacher Row */}
-        {mode === 'instant' && matchedTeacher && (
-          <div className="flex items-center gap-2.5 pt-1.5 border-t border-[rgba(255,215,160,0.12)]">
-            <div className="w-9 h-9 rounded-full overflow-hidden bg-black ring-1 ring-[#FFD180]/40 shrink-0">
+        {/* Locked Confirmed Teacher Row */}
+        {matchedTeacher && (
+          <div className="flex items-center gap-2.5 pt-1.5 border-t border-[#22C55E]/25">
+            <div className="w-9 h-9 rounded-full overflow-hidden bg-black ring-2 ring-[#FFD180]/60 shrink-0">
               <ResilientImage
                 src={matchedTeacher.photoUrl}
                 alt={matchedTeacher.name}
@@ -260,38 +247,28 @@ export function TreeCard({
           </div>
         )}
 
-        {/* Instant Check: Wrong Guess + Retry */}
-        {hasWrongFeedback && wrongFeedback && (
-          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#D6336C]/25">
-            <span className="text-xs font-medium text-[#FF8BB4] leading-snug">
-              Not {wrongFeedback.teacherName} — try again
-            </span>
-            <button
-              type="button"
-              onClick={() => onRetryWrong(tree.id)}
-              aria-label={`Retry matching ${tree.label}`}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-white hover:text-[#FFD180] px-2.5 py-1.5 min-h-[36px] rounded-md bg-white/10 hover:bg-white/15 transition-colors shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Retry
-            </button>
-          </div>
-        )}
-
-        {/* Reveal at the End: Placed Teacher Row (draggable to another tree to swap!) */}
-        {mode === 'end-of-round' && placedTeacher && (
+        {/* Provisional Draft Teacher Row (or visibly shaking wrong placement for ~900ms) */}
+        {!matchedTeacher && placedTeacher && (
           <div
-            draggable={!isChecked}
+            draggable={!isDisabled}
             onDragStart={(e) => {
-              if (!isChecked) onDragStartPlaced(e, placedTeacher.id);
+              if (!isDisabled) onDragStartPlaced(e, placedTeacher.id);
             }}
             onDragEnd={onDragEndPlaced}
-            className={`flex items-center justify-between gap-2 pt-1.5 border-t border-[rgba(255,215,160,0.12)] ${
-              !isChecked ? 'cursor-grab active:cursor-grabbing' : ''
-            }`}
+            className={`flex items-center justify-between gap-2 pt-1.5 border-t ${
+              isBouncingWrong
+                ? 'border-[#D6336C]/35'
+                : 'border-[rgba(255,215,160,0.12)]'
+            } ${!isDisabled ? 'cursor-grab active:cursor-grabbing' : ''}`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full overflow-hidden bg-black ring-1 ring-[#FFA956]/40 shrink-0">
+              <div
+                className={`w-9 h-9 rounded-full overflow-hidden bg-black shrink-0 ${
+                  isBouncingWrong
+                    ? 'ring-2 ring-[#D6336C]'
+                    : 'ring-1 ring-[#FFA956]/40'
+                }`}
+              >
                 <ResilientImage
                   src={placedTeacher.photoUrl}
                   alt={placedTeacher.name}
@@ -299,11 +276,18 @@ export function TreeCard({
                   className="w-full h-full object-cover object-top"
                 />
               </div>
-              <span className="text-sm font-semibold text-white truncate">
-                {placedTeacher.name}
-              </span>
+              <div className="min-w-0">
+                <span className="block text-sm font-semibold text-white truncate">
+                  {placedTeacher.name}
+                </span>
+                {isBouncingWrong && (
+                  <span className="block text-[11px] font-medium text-[#FF8BB4]">
+                    Returning to tray...
+                  </span>
+                )}
+              </div>
             </div>
-            {!isChecked && (
+            {!isDisabled && (
               <button
                 type="button"
                 onClick={() => onRemovePlaced(tree.id)}
@@ -316,15 +300,18 @@ export function TreeCard({
           </div>
         )}
 
-        {/* Unlocked Festive Hint / Fun Fact */}
+        {/* Unlocked Festive Hint / Fun Fact — ONLY visible after match is locked in */}
         {unlockedFunFact && unlockedFunFact.trim().length > 0 && (
-          <p className="text-xs leading-relaxed text-neutral-300 pt-1 border-t border-white/5">
+          <p
+            data-testid={`tree-fun-fact-${tree.id}`}
+            className="text-xs leading-relaxed text-[#FFD180]/90 pt-1 border-t border-white/10"
+          >
             {unlockedFunFact}
           </p>
         )}
 
-        {/* Empty Prompt Line */}
-        {!matchedTeacher && !hasWrongFeedback && !placedTeacher && (
+        {/* Open Slot Prompt Line */}
+        {!matchedTeacher && !placedTeacher && (
           <p className="text-xs text-neutral-400">
             {canAcceptSelection
               ? 'Tap tree or drop teacher here'

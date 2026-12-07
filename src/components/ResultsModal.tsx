@@ -48,7 +48,6 @@ export function ResultsModal({
       : PUBLIC_GAME_URL;
 
   const summary = buildShareSummary(round, shareUrl);
-  const isPerfect = summary.score === summary.total && summary.total > 0;
 
   const handleShare = async () => {
     const canNativeShare =
@@ -66,7 +65,6 @@ export function ResultsModal({
         if (err instanceof Error && err.name === 'AbortError') {
           return;
         }
-        // Fall through to clipboard fallback if native share is blocked or unavailable
       }
     }
 
@@ -120,18 +118,12 @@ export function ResultsModal({
               id="results-modal-title"
               className="font-display text-4xl uppercase leading-none text-white [text-shadow:0_0_18px_rgba(248,123,3,0.3)] tabular-nums"
             >
-              {round.mode === 'instant' || isPerfect
-                ? `All ${summary.total} Matched`
-                : `You Scored ${summary.score} / ${summary.total}`}
+              All {summary.total} Matched
             </h2>
             <p className="text-sm text-neutral-200 mt-1.5">
-              {isPerfect
-                ? 'Showstopper! Every Ceroc teacher paired cleanly to their Christmas tree on the first try.'
-                : round.mode === 'instant'
-                  ? `What a festive freestyle! ${summary.score} of ${summary.total} matched first try across ${round.instantAttempts} ${
-                      round.instantAttempts === 1 ? 'guess' : 'guesses'
-                    }.`
-                  : 'Every teacher’s Christmas tree and festive story is now unlocked below — Merry Christmas from Ceroc!'}
+              {summary.isFirstTry
+                ? 'First-Try Showstopper! Every Ceroc teacher paired cleanly to their Christmas tree in 1 round.'
+                : `Festive freestyle complete! You locked in all ${summary.total} pairs in ${summary.roundsTaken} rounds — Merry Christmas from Ceroc!`}
             </p>
           </div>
 
@@ -145,19 +137,31 @@ export function ResultsModal({
           </button>
         </div>
 
-        {/* Spoiler-Free Wordle-Style Emoji Summary Card */}
+        {/* Spoiler-Free Multi-Round Wordle-Style Emoji Summary Card */}
         <div className="rounded-xl bg-[#100D10] border border-[rgba(255,215,160,0.16)] p-4 space-y-2 text-center">
           <div className="text-xs font-semibold uppercase tracking-wider text-[#FFD180]">
             Spoiler-Free Score Card
           </div>
           <div
             data-testid="share-emoji-grid"
-            aria-label={`Result grid: ${summary.emojiGrid}`}
-            className="text-2xl sm:text-3xl tracking-widest py-1 select-all"
+            aria-label={`Solved in ${summary.roundsTaken} ${
+              summary.roundsTaken === 1 ? 'round' : 'rounds'
+            }`}
+            className="flex flex-col items-center gap-1 py-1 select-all"
           >
-            {summary.emojiGrid}
+            {summary.roundRows.map((row, idx) => (
+              <div
+                key={`round-row-${idx + 1}`}
+                className="text-xl sm:text-2xl tracking-widest leading-tight"
+              >
+                {row}
+              </div>
+            ))}
           </div>
-          <div className="text-xs font-semibold text-[#FFA956] tabular-nums">
+          <div
+            data-testid="results-rounds-headline"
+            className="text-xs sm:text-sm font-semibold text-[#FFA956] tabular-nums"
+          >
             {summary.headline}
           </div>
         </div>
@@ -166,7 +170,7 @@ export function ResultsModal({
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-lg bg-[#1F181B] border border-white/5 px-2.5 py-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 whitespace-nowrap">
-              Best Score
+              Best Run
             </div>
             <div className="font-display text-2xl text-white tabular-nums mt-0.5">
               {personalBests.bestScoreLabel}
@@ -182,12 +186,10 @@ export function ResultsModal({
           </div>
           <div className="rounded-lg bg-[#1F181B] border border-white/5 px-2.5 py-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 whitespace-nowrap">
-              {personalBests.bestPerfectGuesses !== null ? 'Best Run' : 'Full Houses'}
+              First-Try Wins
             </div>
             <div className="font-display text-2xl text-[#FFD180] tabular-nums mt-0.5">
-              {personalBests.bestPerfectGuesses !== null
-                ? `${personalBests.bestPerfectGuesses} tries`
-                : personalBests.perfectRounds}
+              {personalBests.firstTryWins}
             </div>
           </div>
         </div>

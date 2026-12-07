@@ -8,7 +8,7 @@ interface TeacherCardProps {
   teacher: TeacherEntry;
   isSelected: boolean;
   isMatched: boolean;
-  isLocked?: boolean;
+  isInteractionBlocked?: boolean;
   placedTreeLabel?: string;
   pairNumber?: number;
   onSelect: (teacherId: string) => void;
@@ -20,7 +20,7 @@ export function TeacherCard({
   teacher,
   isSelected,
   isMatched,
-  isLocked = false,
+  isInteractionBlocked = false,
   placedTreeLabel,
   pairNumber,
   onSelect,
@@ -31,7 +31,7 @@ export function TeacherCard({
     ? formatFestiveTreeLabel(placedTreeLabel)
     : undefined;
 
-  const isDisabled = isMatched || isLocked;
+  const isDisabled = isMatched || isInteractionBlocked;
 
   const statusText = isMatched
     ? 'Matched'
@@ -52,6 +52,7 @@ export function TeacherCard({
       onClick={() => onSelect(teacher.id)}
       disabled={isDisabled}
       aria-pressed={isSelected}
+      data-matched={isMatched ? 'true' : 'false'}
       aria-label={
         isMatched
           ? `${teacher.name}, matched`
@@ -63,11 +64,13 @@ export function TeacherCard({
       }
       data-testid={`teacher-card-${teacher.id}`}
       className={`group relative flex flex-col text-left rounded-xl overflow-hidden transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87B03] border ${
-        isDisabled
-          ? 'bg-[#151114] border-[#FFD180]/20 opacity-80 cursor-default'
-          : isSelected
-            ? 'bg-[#22171A] border-[#FFD180]/60 ring-2 ring-[#D6336C] shadow-[0_0_24px_rgba(214,51,108,0.34)] -translate-y-0.5 cursor-pointer'
-            : 'bg-[#171316] border-[rgba(255,215,160,0.14)] hover:bg-[#1E171B] hover:border-[#F87B03]/60 hover:shadow-[0_0_20px_rgba(248,123,3,0.18)] hover:-translate-y-0.5 cursor-grab active:cursor-grabbing'
+        isMatched
+          ? 'bg-[#131915] border-[#22C55E]/40 opacity-75 cursor-default'
+          : isInteractionBlocked
+            ? 'bg-[#171316] border-[rgba(255,215,160,0.14)] opacity-85 cursor-wait'
+            : isSelected
+              ? 'bg-[#22171A] border-[#FFD180]/60 ring-2 ring-[#D6336C] shadow-[0_0_24px_rgba(214,51,108,0.34)] -translate-y-0.5 cursor-pointer'
+              : 'bg-[#171316] border-[rgba(255,215,160,0.14)] hover:bg-[#1E171B] hover:border-[#F87B03]/60 hover:shadow-[0_0_20px_rgba(248,123,3,0.18)] hover:-translate-y-0.5 cursor-grab active:cursor-grabbing'
       }`}
     >
       <div className="relative w-full aspect-[4/4.2] sm:aspect-[4/4.5] bg-[#131012] overflow-hidden">
@@ -90,8 +93,8 @@ export function TeacherCard({
           className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#F87B03]/8 via-transparent to-[#D6336C]/8 mix-blend-screen"
         />
 
-        {/* Numbered festive pill badge for matched or placed pairs */}
-        {pairNumber !== undefined && (isMatched || placedTreeLabel) && (
+        {/* Numbered festive pill badge for placed pairs */}
+        {pairNumber !== undefined && placedTreeLabel && !isMatched && (
           <span
             className={`absolute top-2 left-2 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-sm ${
               badgeIsBerry
@@ -105,8 +108,8 @@ export function TeacherCard({
 
         {isMatched && (
           <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white bg-[#171215]/90 border border-[#FFD180]/40 px-2.5 py-1 rounded-full">
-              <Check className="w-3.5 h-3.5 text-[#FFD180]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-white bg-[#131D16]/95 border border-[#22C55E]/55 px-2.5 py-1 rounded-full shadow-md">
+              <Check className="w-3.5 h-3.5 text-[#4ADE80]" aria-hidden="true" />
               Matched
             </span>
           </div>
@@ -123,7 +126,7 @@ export function TeacherCard({
               isSelected
                 ? 'text-[#FF8BB4]'
                 : isMatched
-                  ? 'text-[#FFD180]'
+                  ? 'text-[#4ADE80]'
                   : 'text-[#FFA956]'
             }`}
           >
