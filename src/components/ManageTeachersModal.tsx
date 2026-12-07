@@ -42,6 +42,7 @@ import {
   estimateDataUrlBytes,
   readImageFileAsDataUrl,
 } from '../utils/imageUpload';
+import { generateOgBannerDataUrl } from '../utils/ogBannerGenerator';
 import { ResilientImage } from './ResilientImage';
 
 interface ManageTeachersModalProps {
@@ -421,10 +422,17 @@ export function ManageTeachersModal({
     setPublishProgress('Preparing lineup…');
 
     try {
+      setPublishProgress('Generating live 1200x630 social preview card…');
+      const ogBannerDataUrl = await generateOgBannerDataUrl(
+        validated.roster,
+        BUNDLED_IMAGES_BY_FILENAME,
+      );
+
       const result = await publishRosterToGitHub({
         roster: validated.roster,
         token: githubToken,
         bundledImagesByFilename: BUNDLED_IMAGES_BY_FILENAME,
+        ogBannerDataUrl,
         onProgress: (msg) => setPublishProgress(msg),
       });
       setPublishResult(result);
@@ -1117,6 +1125,9 @@ export function ManageTeachersModal({
                   </span>
                 </div>
                 <p className="text-emerald-100/90">
+                  {publishResult.ogImageUpdated
+                    ? 'Updated the live 1200x630 social share preview banner & index.html. '
+                    : ''}
                   GitHub Pages is rebuilding automatically and will be live for all players in 1–2 minutes.
                 </p>
                 <div className="flex flex-wrap items-center gap-4 pt-1">

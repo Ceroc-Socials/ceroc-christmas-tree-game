@@ -26,11 +26,17 @@ import {
 } from '../utils/assetPaths';
 import {
   GITHUB_API_BASE,
+  INDEX_HTML_PATH,
   PUBLISHED_DATA_PATH,
   preparePublishPayload,
   publishRosterToGitHub,
+  updateIndexHtmlOgTags,
   validateRosterForPublish,
 } from '../utils/githubPublish';
+import {
+  OG_LIVE_REPO_PATH,
+  selectOgPreviewFeaturedPairs,
+} from '../utils/ogBannerGenerator';
 import { estimateDataUrlBytes } from '../utils/imageUpload';
 import {
   HOST_PASSCODE,
@@ -605,4 +611,119 @@ test('validateRosterForPublish, preparePublishPayload, and publishRosterToGitHub
   const treePayload = treeCall?.body as { tree: Array<{ path: string }> };
   assert.equal(treePayload.tree.some((e) => e.path === PUBLISHED_DATA_PATH), true);
   assert.equal(treePayload.tree.some((e) => e.path.startsWith('public/uploads/')), true);
+});
+
+test('selectOgPreviewFeaturedPairs prefers Lyndsey and falls back to Pair #1', () => {
+  const withLyndsey: RosterConfig = {
+    badgeLogoUrl: '',
+    trees: FIXTURE_TREES.slice(0, 4),
+    teachers: [
+      ...FIXTURE_TEACHERS.slice(0, 2),
+      {
+        id: 't-lyndsey',
+        name: 'Lyndsey',
+        photoUrl: '/test/lyndsey.jpg',
+        assignedTreeId: 'tree-3',
+      },
+      FIXTURE_TEACHERS[3],
+    ],
+  };
+
+  const selected = selectOgPreviewFeaturedPairs(withLyndsey);
+  assert.equal(selected.featuredTeacher?.name, 'Lyndsey');
+  assert.equal(selected.featuredTrees.length, 2);
+  assert.notEqual(selected.featuredTrees[0]?.id, selected.featuredTrees[1]?.id);
+
+  const withoutLyndsey: RosterConfig = {
+    badgeLogoUrl: '',
+    trees: FIXTURE_TREES.slice(0, 3),
+    teachers: FIXTURE_TEACHERS.slice(0, 3),
+  };
+  const fallback = selectOgPreviewFeaturedPairs(withoutLyndsey);
+  assert.equal(fallback.featuredTeacher?.id, 'teacher-1');
+  assert.equal(fallback.featuredTrees.length, 2);
+});
+
+test('updateIndexHtmlOgTags and publishRosterToGitHub commit og-preview-live.jpg and index.html atomically', async () => {
+  const sampleHtml = `<!doctype html>
+<html>
+  <head>
+    <meta property="og:image" content="https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview.png" />
+    <meta property="og:image:secure_url" content="https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:image" content="https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview.png" />
+  </head>
+</html>`;
+
+  const updatedHtml = updateIndexHtmlOgTags(sampleHtml, 1733560000123);
+  assert.ok(
+    updatedHtml.includes(
+      'https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview-live.jpg?v=1733560000123',
+    ),
+  );
+  assert.ok(updatedHtml.includes('content="image/jpeg"'));
+  assert.ok(updatedHtml.includes('content="1200"'));
+  assert.ok(updatedHtml.includes('content="630"'));
+
+  const ogDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const uploadedBlobs: Array<{ content: string; encoding: string }> = [];
+  let committedTree: Array<{ path: string; sha: string }> = [];
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+
+    if (url === `${GITHUB_API_BASE}/git/ref/heads/main` && method === 'GET') {
+      return new Response(JSON.stringify({ object: { sha: 'head-sha-2' } }), { status: 200 });
+    }
+    if (url === `${GITHUB_API_BASE}/git/commits/head-sha-2` && method === 'GET') {
+      return new Response(JSON.stringify({ tree: { sha: 'base-tree-2' } }), { status: 200 });
+    }
+    if (url.startsWith(`${GITHUB_API_BASE}/contents/index.html`) && method === 'GET') {
+      const encoded = Buffer.from(sampleHtml, 'utf-8').toString('base64');
+      return new Response(JSON.stringify({ content: encoded, encoding: 'base64' }), {
+        status: 200,
+      });
+    }
+    if (url === `${GITHUB_API_BASE}/git/blobs` && method === 'POST') {
+      uploadedBlobs.push(body as { content: string; encoding: string });
+      return new Response(JSON.stringify({ sha: `blob-${uploadedBlobs.length}` }), {
+        status: 201,
+      });
+    }
+    if (url === `${GITHUB_API_BASE}/git/trees` && method === 'POST') {
+      committedTree = (body as { tree: Array<{ path: string; sha: string }> }).tree;
+      return new Response(JSON.stringify({ sha: 'tree-2' }), { status: 201 });
+    }
+    if (url === `${GITHUB_API_BASE}/git/commits` && method === 'POST') {
+      return new Response(
+        JSON.stringify({ sha: 'commit-2', html_url: 'https://github.com/commit/2' }),
+        { status: 201 },
+      );
+    }
+    if (url === `${GITHUB_API_BASE}/git/refs/heads/main` && method === 'PATCH') {
+      return new Response(JSON.stringify({ object: { sha: 'commit-2' } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ message: 'Unexpected call' }), { status: 500 });
+  }) as unknown as typeof fetch;
+
+  const result = await publishRosterToGitHub({
+    roster: FIXTURE_ROSTER,
+    token: 'test-token-value',
+    ogBannerDataUrl: ogDataUrl,
+    publishTimestamp: 1733560000123,
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(result.ogImageUpdated, true);
+  assert.equal(committedTree.some((e) => e.path === OG_LIVE_REPO_PATH), true);
+  assert.equal(committedTree.some((e) => e.path === INDEX_HTML_PATH), true);
+  assert.equal(committedTree.some((e) => e.path === PUBLISHED_DATA_PATH), true);
+  const indexBlob = uploadedBlobs.find((b) =>
+    b.content.includes('og-preview-live.jpg?v=1733560000123'),
+  );
+  assert.ok(indexBlob);
 });

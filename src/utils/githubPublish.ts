@@ -5,12 +5,15 @@ import {
   toPublishedAssetPath,
   validateCustomImageUrl,
 } from './assetPaths';
+import { OG_LIVE_FILENAME, OG_LIVE_REPO_PATH } from './ogBannerGenerator';
 
 export const GITHUB_REPO_OWNER = 'glowsocial-uk';
 export const GITHUB_REPO_NAME = 'ceroc-christmas-tree-game';
 export const GITHUB_BRANCH = 'main';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`;
 export const PUBLISHED_DATA_PATH = 'src/data/publishedGameData.json';
+export const INDEX_HTML_PATH = 'index.html';
+export const PUBLIC_BASE_URL = `https://${GITHUB_REPO_OWNER}.github.io/${GITHUB_REPO_NAME}/`;
 export const GITHUB_ACTIONS_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/actions`;
 
 const DATA_URL_EXTRACT_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i;
@@ -25,6 +28,7 @@ export interface PublishPayloadPlan {
   uploads: PendingUploadBlob[];
   publishedDataJson: string;
   publishedRoster: RosterConfig;
+  ogBannerUpload?: PendingUploadBlob;
 }
 
 export interface PublishResult {
@@ -32,6 +36,7 @@ export interface PublishResult {
   commitUrl: string;
   uploadedFilesCount: number;
   pairCount: number;
+  ogImageUpdated: boolean;
 }
 
 function slugifySegment(raw: string, fallback: string): string {
@@ -59,6 +64,67 @@ function extFromMimeSubtype(subtype: string): string {
   if (lower === 'webp') return 'webp';
   if (lower === 'gif') return 'gif';
   return 'jpg';
+}
+
+function decodeBase64Utf8(base64: string): string {
+  const clean = base64.replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * Updates Open Graph & Twitter preview meta tags inside index.html so social
+ * platforms pick up the fresh 1200x630 live banner with a cache-busting timestamp.
+ */
+export function updateIndexHtmlOgTags(html: string, timestamp: number): string {
+  const versionStamp = Math.max(1, Math.floor(timestamp));
+  const liveOgImageUrl = `${PUBLIC_BASE_URL}${OG_LIVE_FILENAME}?v=${versionStamp}`;
+
+  let updated = html;
+
+  const replaceMetaTag = (
+    attrName: 'property' | 'name',
+    attrValue: string,
+    newContent: string,
+  ) => {
+    const escapedAttr = attrValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(
+      `(<meta\\s+[^>]*${attrName}=["']${escapedAttr}["'][^>]*\\scontent=)["'][^"']*["']([^>]*>)`,
+      'i',
+    );
+    if (pattern.test(updated)) {
+      updated = updated.replace(pattern, `$1"${newContent}"$2`);
+      return;
+    }
+
+    const reversePattern = new RegExp(
+      `(<meta\\s+[^>]*content=)["'][^"']*["']([^>]*${attrName}=["']${escapedAttr}["'][^>]*>)`,
+      'i',
+    );
+    if (reversePattern.test(updated)) {
+      updated = updated.replace(reversePattern, `$1"${newContent}"$2`);
+      return;
+    }
+
+    // Insert cleanly before </head> if the tag did not previously exist
+    updated = updated.replace(
+      /<\/head>/i,
+      `    <meta ${attrName}="${attrValue}" content="${newContent}" />\n  </head>`,
+    );
+  };
+
+  replaceMetaTag('property', 'og:image', liveOgImageUrl);
+  replaceMetaTag('property', 'og:image:secure_url', liveOgImageUrl);
+  replaceMetaTag('property', 'og:image:type', 'image/jpeg');
+  replaceMetaTag('property', 'og:image:width', '1200');
+  replaceMetaTag('property', 'og:image:height', '630');
+  replaceMetaTag('name', 'twitter:image', liveOgImageUrl);
+
+  return updated;
 }
 
 export function validateRosterForPublish(
@@ -120,6 +186,7 @@ export function validateRosterForPublish(
 export function preparePublishPayload(
   roster: RosterConfig,
   bundledImagesByFilename?: Record<string, string>,
+  ogBannerDataUrl?: string,
 ): PublishPayloadPlan {
   const uploadsByContentHash = new Map<string, PendingUploadBlob>();
   const uploads: PendingUploadBlob[] = [];
@@ -199,10 +266,23 @@ export function preparePublishPayload(
     2,
   )}\n`;
 
+  let ogBannerUpload: PendingUploadBlob | undefined;
+  if (ogBannerDataUrl) {
+    const match = DATA_URL_EXTRACT_RE.exec(ogBannerDataUrl.trim());
+    if (match) {
+      ogBannerUpload = {
+        repoPath: OG_LIVE_REPO_PATH,
+        publishedPath: OG_LIVE_FILENAME,
+        base64Content: match[2],
+      };
+    }
+  }
+
   return {
     uploads,
     publishedDataJson,
     publishedRoster,
+    ogBannerUpload,
   };
 }
 
@@ -256,6 +336,8 @@ export async function publishRosterToGitHub(params: {
   roster: RosterConfig;
   token: string;
   bundledImagesByFilename?: Record<string, string>;
+  ogBannerDataUrl?: string;
+  publishTimestamp?: number;
   onProgress?: (stepMessage: string) => void;
   fetchFn?: typeof fetch;
 }): Promise<PublishResult> {
@@ -263,6 +345,8 @@ export async function publishRosterToGitHub(params: {
     roster,
     token,
     bundledImagesByFilename,
+    ogBannerDataUrl,
+    publishTimestamp = Date.now(),
     onProgress,
     fetchFn = fetch,
   } = params;
@@ -278,7 +362,11 @@ export async function publishRosterToGitHub(params: {
     throw new Error(check.error || 'Please complete all teacher and tree fields before publishing.');
   }
 
-  const plan = preparePublishPayload(roster, bundledImagesByFilename);
+  const plan = preparePublishPayload(
+    roster,
+    bundledImagesByFilename,
+    ogBannerDataUrl,
+  );
 
   onProgress?.('Connecting to GitHub repository (main)…');
   const refData = await githubRequest<{ object: { sha: string } }>(
@@ -326,6 +414,59 @@ export async function publishRosterToGitHub(params: {
         type: 'blob',
         sha: blob.sha,
       });
+    }
+  }
+
+  let ogImageUpdated = false;
+  if (plan.ogBannerUpload) {
+    onProgress?.('Uploading live 1200x630 social preview banner…');
+    const ogBlob = await githubRequest<{ sha: string }>(
+      fetchFn,
+      '/git/blobs',
+      cleanToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          content: plan.ogBannerUpload.base64Content,
+          encoding: 'base64',
+        }),
+      },
+    );
+    treeEntries.push({
+      path: plan.ogBannerUpload.repoPath,
+      mode: '100644',
+      type: 'blob',
+      sha: ogBlob.sha,
+    });
+
+    onProgress?.('Updating Open Graph preview tags in index.html…');
+    const indexFile = await githubRequest<{ content?: string; encoding?: string }>(
+      fetchFn,
+      `/contents/${INDEX_HTML_PATH}?ref=${encodeURIComponent(headCommitSha)}`,
+      cleanToken,
+    );
+    if (indexFile.content) {
+      const currentHtml = decodeBase64Utf8(indexFile.content);
+      const updatedHtml = updateIndexHtmlOgTags(currentHtml, publishTimestamp);
+      const indexBlob = await githubRequest<{ sha: string }>(
+        fetchFn,
+        '/git/blobs',
+        cleanToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: updatedHtml,
+            encoding: 'utf-8',
+          }),
+        },
+      );
+      treeEntries.push({
+        path: INDEX_HTML_PATH,
+        mode: '100644',
+        type: 'blob',
+        sha: indexBlob.sha,
+      });
+      ogImageUpdated = true;
     }
   }
 
@@ -396,5 +537,6 @@ export async function publishRosterToGitHub(params: {
       `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/commit/${newCommit.sha}`,
     uploadedFilesCount: plan.uploads.length,
     pairCount: roster.teachers.length,
+    ogImageUpdated,
   };
 }
