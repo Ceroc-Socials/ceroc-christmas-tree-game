@@ -42,6 +42,11 @@
       "id": "tree-1379-19t-8",
       "label": "Tree 8",
       "photoUrl": "uploads/tree-tree-8-2a87549f.jpg"
+    },
+    {
+      "id": "tree-6767-n0z-9",
+      "label": "Tree 9",
+      "photoUrl": "uploads/tree-tree-9-ba7b9be3.jpg"
     }
   ],
   "teachers": [
@@ -100,6 +105,13 @@
       "photoUrl": "uploads/teacher-jess-98249af4.jpg",
       "assignedTreeId": "tree-1379-19t-8",
       "funFact": "Classic multi-coloured retro lights reaching right up to the ceiling, topped with a rustic star and packed with polar bear and festive keepsake ornaments."
+    },
+    {
+      "id": "teacher-6767-n0z-9",
+      "name": "Teacher 9",
+      "photoUrl": "uploads/teacher-teacher-9-a0785155.jpg",
+      "assignedTreeId": "tree-6767-n0z-9",
+      "funFact": "Pure showhome glamour: frosted champagne sprays, oversized dark velvet poinsettias, teal baubles, and a matching illuminated garland framing the ceiling above."
     }
   ]
 }
