@@ -339,7 +339,7 @@ export type RoundAction =
 
 export function createInitialRoundState(
   roster: RosterConfig,
-  mode: GameMode = 'instant',
+  mode: GameMode = 'end-of-round',
   rng: () => number = Math.random,
 ): RoundState {
   const activeTreeIds = new Set(roster.teachers.map((t) => t.assignedTreeId));

@@ -8,6 +8,7 @@ interface TeacherCardProps {
   teacher: TeacherEntry;
   isSelected: boolean;
   isMatched: boolean;
+  isLocked?: boolean;
   placedTreeLabel?: string;
   pairNumber?: number;
   onSelect: (teacherId: string) => void;
@@ -19,6 +20,7 @@ export function TeacherCard({
   teacher,
   isSelected,
   isMatched,
+  isLocked = false,
   placedTreeLabel,
   pairNumber,
   onSelect,
@@ -28,6 +30,8 @@ export function TeacherCard({
   const displayPlacedTree = placedTreeLabel
     ? formatFestiveTreeLabel(placedTreeLabel)
     : undefined;
+
+  const isDisabled = isMatched || isLocked;
 
   const statusText = isMatched
     ? 'Matched'
@@ -42,11 +46,11 @@ export function TeacherCard({
   return (
     <button
       type="button"
-      draggable={!isMatched}
+      draggable={!isDisabled}
       onDragStart={(e) => onDragStart(e, teacher.id)}
       onDragEnd={onDragEnd}
       onClick={() => onSelect(teacher.id)}
-      disabled={isMatched}
+      disabled={isDisabled}
       aria-pressed={isSelected}
       aria-label={
         isMatched
@@ -59,8 +63,8 @@ export function TeacherCard({
       }
       data-testid={`teacher-card-${teacher.id}`}
       className={`group relative flex flex-col text-left rounded-xl overflow-hidden transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F87B03] border ${
-        isMatched
-          ? 'bg-[#151114] border-[#FFD180]/25 opacity-60 cursor-default'
+        isDisabled
+          ? 'bg-[#151114] border-[#FFD180]/20 opacity-80 cursor-default'
           : isSelected
             ? 'bg-[#22171A] border-[#FFD180]/60 ring-2 ring-[#D6336C] shadow-[0_0_24px_rgba(214,51,108,0.34)] -translate-y-0.5 cursor-pointer'
             : 'bg-[#171316] border-[rgba(255,215,160,0.14)] hover:bg-[#1E171B] hover:border-[#F87B03]/60 hover:shadow-[0_0_20px_rgba(248,123,3,0.18)] hover:-translate-y-0.5 cursor-grab active:cursor-grabbing'
@@ -72,7 +76,7 @@ export function TeacherCard({
           alt={teacher.name}
           fallbackLabel={teacher.name}
           className={`w-full h-full object-cover object-top transition-transform duration-200 ${
-            !isMatched ? 'group-hover:scale-[1.03]' : ''
+            !isDisabled ? 'group-hover:scale-[1.03]' : ''
           }`}
         />
 

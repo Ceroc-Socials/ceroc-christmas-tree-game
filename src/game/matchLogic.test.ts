@@ -373,27 +373,74 @@ test('formatFestiveTreeLabel converts generic Tree N labels and preserves custom
   assert.equal(formatFestiveTreeLabel(''), 'Festive Tree');
 });
 
+test('createInitialRoundState defaults to end-of-round mode and produces end-of-round share summary', () => {
+  let state = createInitialRoundState(FIXTURE_ROSTER);
+  assert.equal(state.mode, 'end-of-round');
+
+  for (let i = 1; i <= 6; i++) {
+    state = roundReducer(state, {
+      type: 'PAIR_TEACHER_TREE',
+      teacherId: `teacher-${i}`,
+      treeId: `tree-${i}`,
+    });
+  }
+  state = roundReducer(state, { type: 'CHECK_SCORE' });
+  const summary = buildShareSummary(state, 'https://example.test/ceroc');
+  assert.equal(summary.score, 6);
+  assert.equal(summary.total, 6);
+  assert.equal(summary.headline, '6/6 Matched');
+  assert.equal(summary.emojiGrid, '🟢🟢🟢🟢🟢🟢');
+});
+
 test('publishedGameData.json resolves bundled assets and relative uploads/ paths with BASE_URL', () => {
   const bundledMap = {
     'teacher_1.jpg': '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
     'tree_1.jpg': '/ceroc-christmas-tree-game/assets/tree_1-hash.jpg',
   };
-  const defaultRoster = buildRosterFromPublishedData(
+  const liveRoster = buildRosterFromPublishedData(
     publishedGameData as PublishedGameDataShape,
     bundledMap,
   );
-  assert.equal(defaultRoster.teachers.length, 6);
-  assert.equal(defaultRoster.trees.length, 6);
+  assert.ok(liveRoster.teachers.length >= 1);
+  assert.equal(liveRoster.teachers.length, liveRoster.trees.length);
   assert.equal(
-    defaultRoster.teachers[0]?.photoUrl,
+    liveRoster.badgeLogoUrl,
+    '/ceroc-christmas-tree-game/ceroc-logo.png',
+  );
+  assert.ok(
+    liveRoster.teachers.every(
+      (t) =>
+        t.photoUrl.startsWith('/ceroc-christmas-tree-game/') ||
+        t.photoUrl.startsWith('https://'),
+    ),
+  );
+
+  // Also test relative src/assets/images/ and uploads/... resolution + reverse mapping
+  const bundledFixture = buildRosterFromPublishedData(
+    {
+      seasonTitle: 'Ceroc Bundled',
+      badgeLogoUrl: 'ceroc-logo.png',
+      trees: [{ id: 'tr-1', label: 'Tree 1', photoUrl: 'src/assets/images/tree_1.jpg' }],
+      teachers: [
+        {
+          id: 'te-1',
+          name: 'Sophie',
+          photoUrl: 'src/assets/images/teacher_1.jpg',
+          assignedTreeId: 'tr-1',
+        },
+      ],
+    },
+    bundledMap,
+  );
+  assert.equal(
+    bundledFixture.teachers[0]?.photoUrl,
     '/ceroc-christmas-tree-game/assets/teacher_1-hash.jpg',
   );
   assert.equal(
-    defaultRoster.badgeLogoUrl,
-    '/ceroc-christmas-tree-game/ceroc-logo.png',
+    bundledFixture.trees[0]?.photoUrl,
+    '/ceroc-christmas-tree-game/assets/tree_1-hash.jpg',
   );
 
-  // Also test relative uploads/... resolution + reverse mapping
   const uploadedRoster = buildRosterFromPublishedData(
     {
       seasonTitle: 'Ceroc 2027',

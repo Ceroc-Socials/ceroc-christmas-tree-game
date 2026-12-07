@@ -29,7 +29,7 @@ const ManageTeachersModal = lazy(() =>
 );
 import { createInitialRoundState, roundReducer } from './game/matchLogic';
 import { createDefaultRoster, DEFAULT_BADGE_LOGO_URL } from './game/sampleRoster';
-import { GameMode, PersonalBests, RosterConfig, TeacherEntry } from './game/types';
+import { PersonalBests, RosterConfig, TeacherEntry } from './game/types';
 import { shouldOpenHostGateFromUrl } from './utils/hostGate';
 import {
   computeNextPersonalBests,
@@ -43,7 +43,7 @@ export default function App() {
   // active browser session; zero personal data is stored or tracked.
   const [roster, setRoster] = useState<RosterConfig>(() => createDefaultRoster());
   const [round, dispatch] = useReducer(roundReducer, roster, (initialRoster) =>
-    createInitialRoundState(initialRoster, 'instant'),
+    createInitialRoundState(initialRoster, 'end-of-round'),
   );
 
   const [draggedTeacherId, setDraggedTeacherId] = useState<string | null>(null);
@@ -80,16 +80,13 @@ export default function App() {
 
   const totalPairs = round.shuffledTeachers.length;
   const totalTrees = round.shuffledTrees.length;
-  const instantMatchedCount = Object.keys(round.instantMatches).length;
-  const isInstantComplete = totalPairs > 0 && instantMatchedCount === totalPairs;
   const endPlacedCount = Object.keys(round.endPlacements).length;
   const isEndChecked = Boolean(round.endScore);
   const isEndRevealFinished = isEndChecked && revealedCount >= totalTrees;
 
   useEffect(() => {
-    const complete = round.mode === 'instant' ? isInstantComplete : isEndRevealFinished;
-    document.body.dataset.state = complete ? 'gameover' : 'playing';
-  }, [round.mode, isInstantComplete, isEndRevealFinished]);
+    document.body.dataset.state = isEndRevealFinished ? 'gameover' : 'playing';
+  }, [isEndRevealFinished]);
 
   // Tactile haptics + gated Web Audio chime feedback on gameplay actions
   useEffect(() => {
@@ -99,15 +96,14 @@ export default function App() {
     }
   }, [
     round.lastOutcome,
-    round.instantAttempts,
     round.endPlacements,
     round.endScore,
     isSoundEnabled,
   ]);
 
-  // Staggered 300ms X-Factor payoff reveal for "Reveal at the end" mode
+  // Staggered 300ms reveal for end-of-round matching results
   useEffect(() => {
-    if (round.mode !== 'end-of-round' || !round.endScore) {
+    if (!round.endScore) {
       setRevealedCount(0);
       return;
     }
@@ -134,12 +130,11 @@ export default function App() {
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [round.mode, round.endScore, totalTrees]);
+  }, [round.endScore, totalTrees]);
 
-  // Record personal bests & open ResultsModal once completion/reveal settles
+  // Record personal bests & open ResultsModal once reveal settles
   useEffect(() => {
-    const completed = round.mode === 'instant' ? isInstantComplete : isEndRevealFinished;
-    if (!completed) {
+    if (!isEndRevealFinished) {
       scoredRoundRef.current = false;
       return;
     }
@@ -153,19 +148,15 @@ export default function App() {
       return next;
     });
 
-    const delayMs = round.mode === 'instant' ? 320 : 380;
     const timerId = window.setTimeout(() => {
-      if (round.mode === 'end-of-round') {
-        triggerHaptic('win');
-        playTone('win', isSoundEnabled);
-      }
+      triggerHaptic('win');
+      playTone('win', isSoundEnabled);
       setIsResultsOpen(true);
-    }, delayMs);
+    }, 380);
 
     return () => window.clearTimeout(timerId);
   }, [
     round,
-    isInstantComplete,
     isEndRevealFinished,
     isSoundEnabled,
   ]);
@@ -184,11 +175,6 @@ export default function App() {
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [inspectedTreeId, isResultsOpen, isPasscodeOpen, isManageOpen, round.selectedTeacherId]);
-
-  const matchedTeacherIds = useMemo(
-    () => new Set(Object.values(round.instantMatches)),
-    [round.instantMatches],
-  );
 
   const placedTreeByTeacherId = useMemo(() => {
     const map: Record<string, string> = {};
@@ -220,33 +206,27 @@ export default function App() {
   const { pairNumberByTreeId, pairNumberByTeacherId } = useMemo(() => {
     const treeNums: Record<string, number> = {};
     const teacherNums: Record<string, number> = {};
-    const source = round.mode === 'instant' ? round.instantMatches : round.endPlacements;
     let index = 1;
-    for (const [treeId, teacherId] of Object.entries(source)) {
+    for (const [treeId, teacherId] of Object.entries(round.endPlacements)) {
       treeNums[treeId] = index;
       teacherNums[teacherId] = index;
       index += 1;
     }
     return { pairNumberByTreeId: treeNums, pairNumberByTeacherId: teacherNums };
-  }, [round.mode, round.instantMatches, round.endPlacements]);
+  }, [round.endPlacements]);
 
   const selectedTeacher = round.selectedTeacherId
     ? teachersById[round.selectedTeacherId]
     : undefined;
 
-  const startNewRound = (nextRoster: RosterConfig = roster, nextMode?: GameMode) => {
+  const startNewRound = (nextRoster: RosterConfig = roster) => {
     setDraggedTeacherId(null);
     setDragOverTreeId(null);
     setRevealedCount(0);
     setIsResultsOpen(false);
     setIsNewBest(false);
     scoredRoundRef.current = false;
-    dispatch({ type: 'RESET_ROUND', roster: nextRoster, mode: nextMode });
-  };
-
-  const handleModeChange = (nextMode: GameMode) => {
-    if (nextMode === round.mode) return;
-    startNewRound(roster, nextMode);
+    dispatch({ type: 'RESET_ROUND', roster: nextRoster, mode: 'end-of-round' });
   };
 
   const handleSelectTeacher = (teacherId: string) => {
@@ -262,7 +242,7 @@ export default function App() {
       });
       return;
     }
-    if (round.mode === 'end-of-round' && !round.endScore && round.endPlacements[treeId]) {
+    if (!round.endScore && round.endPlacements[treeId]) {
       dispatch({ type: 'SELECT_TEACHER', teacherId: round.endPlacements[treeId] });
     }
   };
@@ -341,26 +321,15 @@ export default function App() {
     setIsManageOpen(false);
   };
 
-  const progressText =
-    round.mode === 'instant'
-      ? `${instantMatchedCount} / ${totalPairs} Matched`
-      : round.endScore
-        ? isEndRevealFinished
-          ? `Score: ${round.endScore.score} / ${round.endScore.total}`
-          : `Revealing ${revealedCount} / ${totalTrees}...`
-        : `${endPlacedCount} / ${totalPairs} Placed`;
+  const progressText = round.endScore
+    ? isEndRevealFinished
+      ? `Score: ${round.endScore.score} / ${round.endScore.total}`
+      : `Revealing ${revealedCount} / ${totalTrees}...`
+    : `${endPlacedCount} / ${totalPairs} Placed`;
 
   const liveAnnouncement = useMemo(() => {
-    if (round.lastOutcome === 'win') {
-      return round.mode === 'instant'
-        ? `All ${totalPairs} teachers matched to their Christmas trees.`
-        : `Round finished. You scored ${round.endScore?.score ?? 0} out of ${totalPairs}.`;
-    }
-    if (round.lastOutcome === 'match') {
-      return `Match confirmed. ${instantMatchedCount} of ${totalPairs} matched.`;
-    }
-    if (round.lastOutcome === 'wrong') {
-      return 'Not a match. Try pairing another tree.';
+    if (round.lastOutcome === 'win' || (isEndChecked && isEndRevealFinished)) {
+      return `Round finished. You scored ${round.endScore?.score ?? 0} out of ${totalPairs}.`;
     }
     if (round.lastOutcome === 'place') {
       return `Teacher placed. ${endPlacedCount} of ${totalPairs} placed.`;
@@ -371,20 +340,22 @@ export default function App() {
     return '';
   }, [
     round.lastOutcome,
-    round.mode,
     round.endScore,
+    isEndChecked,
+    isEndRevealFinished,
     totalPairs,
-    instantMatchedCount,
     endPlacedCount,
     selectedTeacher,
   ]);
 
   const teacherGridCols =
-    totalPairs <= 2 ? 'grid-cols-2 max-w-md' : 'grid-cols-3 lg:grid-cols-3';
+    totalPairs <= 2 || totalPairs === 4
+      ? 'grid-cols-2'
+      : 'grid-cols-3 lg:grid-cols-3';
 
   const treeGridCols =
-    totalPairs <= 2
-      ? 'grid-cols-2 max-w-lg'
+    totalPairs <= 2 || totalPairs === 4
+      ? 'grid-cols-2'
       : totalPairs >= 7
         ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4'
         : 'grid-cols-2 sm:grid-cols-3';
@@ -485,79 +456,52 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-8 space-y-5">
-        {/* Mode & Progress Toolbar */}
+        {/* Progress & Reveal Toolbar (permanently end-of-round reveal) */}
         <section
           aria-label="Game controls"
           className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[rgba(255,215,160,0.14)]"
         >
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#171316] border border-[rgba(255,215,160,0.14)] w-fit">
-            <button
-              type="button"
-              onClick={() => handleModeChange('instant')}
-              aria-pressed={round.mode === 'instant'}
-              className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                round.mode === 'instant'
-                  ? 'bg-[#F87B03] text-black font-bold shadow-[0_0_16px_rgba(248,123,3,0.35)]'
-                  : 'text-neutral-300 hover:text-white'
-              }`}
+          <div className="flex items-center gap-3 text-sm font-semibold tabular-nums flex-wrap">
+            <span
+              data-testid="progress-counter"
+              className="inline-flex items-center gap-1.5 text-[#FFD180]"
             >
-              Instant check
-            </button>
-            <button
-              type="button"
-              onClick={() => handleModeChange('end-of-round')}
-              aria-pressed={round.mode === 'end-of-round'}
-              className={`px-3.5 py-2 min-h-[40px] rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                round.mode === 'end-of-round'
-                  ? 'bg-[#F87B03] text-black font-bold shadow-[0_0_16px_rgba(248,123,3,0.35)]'
-                  : 'text-neutral-300 hover:text-white'
-              }`}
-            >
-              Reveal at the end
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between sm:justify-end gap-4 flex-wrap">
-            <div className="flex items-center gap-3 text-sm font-semibold tabular-nums">
-              <span
-                data-testid="progress-counter"
-                className="inline-flex items-center gap-1.5 text-[#FFD180]"
-              >
-                <span aria-hidden="true" className="text-[#D6336C]">✦</span>
-                {progressText}
-              </span>
-              {round.mode === 'instant' && round.instantAttempts > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-neutral-600">
-                    ·
-                  </span>
-                  <span className="text-neutral-300">
-                    {round.instantAttempts} {round.instantAttempts === 1 ? 'guess' : 'guesses'}
-                  </span>
-                </>
-              )}
-            </div>
-
-            {round.mode === 'end-of-round' && !round.endScore && (
-              <button
-                type="button"
-                onClick={() => dispatch({ type: 'CHECK_SCORE' })}
-                disabled={endPlacedCount < totalPairs || totalPairs === 0}
-                className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap ${
-                  totalPairs > 0 && endPlacedCount === totalPairs
-                    ? 'bg-[#D6336C] hover:bg-[#b82759] text-white cursor-pointer shadow-[0_0_20px_rgba(214,51,108,0.35)]'
-                    : 'bg-[#1D181B] text-neutral-400 border border-white/10 cursor-not-allowed'
-                }`}
-              >
-                Reveal matches
-              </button>
+              <span aria-hidden="true" className="text-[#D6336C]">✦</span>
+              {progressText}
+            </span>
+            {!round.endScore && totalPairs > 0 && (
+              <>
+                <span aria-hidden="true" className="text-neutral-600 hidden sm:inline">
+                  ·
+                </span>
+                <span className="text-xs sm:text-sm font-medium text-neutral-300">
+                  {endPlacedCount < totalPairs
+                    ? `Match all ${totalPairs} teachers to reveal your score`
+                    : 'All paired — tap Reveal matches to see who decorated each tree!'}
+                </span>
+              </>
             )}
           </div>
+
+          {!round.endScore && (
+            <button
+              type="button"
+              data-testid="reveal-matches-btn"
+              onClick={() => dispatch({ type: 'CHECK_SCORE' })}
+              disabled={endPlacedCount < totalPairs || totalPairs === 0}
+              className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold transition-colors whitespace-nowrap self-start sm:self-auto ${
+                totalPairs > 0 && endPlacedCount === totalPairs
+                  ? 'bg-[#D6336C] hover:bg-[#b82759] text-white cursor-pointer shadow-[0_0_20px_rgba(214,51,108,0.35)]'
+                  : 'bg-[#1D181B] text-neutral-400 border border-white/10 cursor-not-allowed'
+              }`}
+            >
+              Reveal matches
+            </button>
+          )}
         </section>
 
         {/* Inline Summary Banner (when round is complete and ResultsModal was dismissed to inspect board) */}
-        {((round.mode === 'instant' && isInstantComplete) ||
-          (round.mode === 'end-of-round' && isEndRevealFinished && round.endScore)) && (
+        {isEndRevealFinished && round.endScore && (
           <section
             aria-live="polite"
             data-testid="round-summary"
@@ -565,18 +509,14 @@ export default function App() {
           >
             <div>
               <h2 className="font-display text-3xl uppercase leading-none text-[#FFD180] tabular-nums">
-                {round.mode === 'instant'
+                {round.endScore.score === totalPairs
                   ? `✦ All ${totalPairs} Matched`
-                  : `✦ You Scored ${round.endScore?.score ?? 0} / ${totalPairs}`}
+                  : `✦ You Scored ${round.endScore.score} / ${totalPairs}`}
               </h2>
               <p className="text-sm text-neutral-200 mt-1 tabular-nums">
-                {round.mode === 'instant'
-                  ? `Completed in ${round.instantAttempts} ${
-                      round.instantAttempts === 1 ? 'guess' : 'guesses'
-                    }.`
-                  : round.endScore?.score === totalPairs
-                    ? 'Full house — every teacher matched to their Christmas tree.'
-                    : 'Every tree’s true teacher and festive clue is unlocked below.'}
+                {round.endScore.score === totalPairs
+                  ? 'Full house — every teacher matched to their Christmas tree.'
+                  : 'Every tree’s true teacher and festive story is unlocked below.'}
               </p>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
@@ -634,14 +574,9 @@ export default function App() {
                     key={teacher.id}
                     teacher={teacher}
                     isSelected={round.selectedTeacherId === teacher.id}
-                    isMatched={
-                      round.mode === 'instant' && matchedTeacherIds.has(teacher.id)
-                    }
-                    placedTreeLabel={
-                      round.mode === 'end-of-round'
-                        ? placedTreeByTeacherId[teacher.id]
-                        : undefined
-                    }
+                    isMatched={false}
+                    isLocked={isEndChecked}
+                    placedTreeLabel={placedTreeByTeacherId[teacher.id]}
                     pairNumber={pairNumberByTeacherId[teacher.id]}
                     onSelect={handleSelectTeacher}
                     onDragStart={handleDragStart}
@@ -661,9 +596,7 @@ export default function App() {
                   Christmas Trees
                 </h2>
                 <span className="text-xs text-[#FFA956]/85 text-right truncate">
-                  {round.mode === 'end-of-round' &&
-                  !round.endScore &&
-                  endPlacedCount < totalPairs
+                  {!round.endScore && endPlacedCount < totalPairs
                     ? `Place all ${totalPairs} · Tap zoom to inspect`
                     : 'Tap zoom to inspect ornaments'}
                 </span>
@@ -671,18 +604,14 @@ export default function App() {
 
               <div className={`grid gap-3.5 sm:gap-4 ${treeGridCols}`}>
                 {round.shuffledTrees.map((tree, idx) => {
-                  const matchedTeacherId = round.instantMatches[tree.id];
                   const placedTeacherId = round.endPlacements[tree.id];
                   return (
                     <TreeCard
                       key={tree.id}
                       tree={tree}
-                      mode={round.mode}
+                      mode="end-of-round"
                       canAcceptSelection={Boolean(round.selectedTeacherId)}
                       isDragTarget={dragOverTreeId === tree.id}
-                      matchedTeacher={
-                        matchedTeacherId ? teachersById[matchedTeacherId] : undefined
-                      }
                       placedTeacher={
                         placedTeacherId ? teachersById[placedTeacherId] : undefined
                       }
@@ -734,8 +663,8 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Mobile One-Thumb Sticky Placing Prompt (no backdrop-blur for smooth mobile performance) */}
-      {selectedTeacher && (
+      {/* Mobile One-Thumb Sticky Placing / Ready-to-Reveal Prompt (no backdrop-blur for smooth mobile performance) */}
+      {selectedTeacher ? (
         <div
           data-testid="mobile-placing-bar"
           className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#171215] border-t-2 border-[#D6336C] shadow-[0_-6px_24px_rgba(0,0,0,0.6)] px-4 py-2.5 flex items-center justify-between gap-3"
@@ -751,6 +680,26 @@ export default function App() {
             Cancel
           </button>
         </div>
+      ) : (
+        totalPairs > 0 &&
+        endPlacedCount === totalPairs &&
+        !round.endScore && (
+          <div
+            data-testid="mobile-reveal-bar"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#171215] border-t-2 border-[#D6336C] shadow-[0_-6px_24px_rgba(0,0,0,0.6)] px-4 py-2.5 flex items-center justify-between gap-3"
+          >
+            <p className="text-xs leading-snug font-semibold text-white">
+              All <span className="text-[#FFD180]">{totalPairs} teachers</span> placed!
+            </p>
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'CHECK_SCORE' })}
+              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-xs font-bold text-white shrink-0 cursor-pointer"
+            >
+              Reveal matches
+            </button>
+          </div>
+        )
       )}
 
       {/* Full-Screen Tree Ornament Lightbox */}

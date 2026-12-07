@@ -120,7 +120,7 @@ export function ResultsModal({
               id="results-modal-title"
               className="font-display text-4xl uppercase leading-none text-white [text-shadow:0_0_18px_rgba(248,123,3,0.3)] tabular-nums"
             >
-              {round.mode === 'instant'
+              {round.mode === 'instant' || isPerfect
                 ? `All ${summary.total} Matched`
                 : `You Scored ${summary.score} / ${summary.total}`}
             </h2>
