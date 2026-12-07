@@ -1029,7 +1029,7 @@ export function ManageTeachersModal({
                 </h3>
                 <p className="text-xs text-neutral-300 mt-1 leading-relaxed">
                   Saves all {teachers.length} teacher &amp; tree pairs and compressed photos directly
-                  to <span className="text-[#FFD180]">glowsocial-uk/ceroc-christmas-tree-game</span>{' '}
+                  to <span className="text-[#FFD180]">Ceroc-Socials/ceroc-christmas-tree-game</span>{' '}
                   (<code className="text-neutral-200">main</code>) in one atomic commit. GitHub Pages
                   updates live for every player in ~1–2 minutes.
                 </p>
