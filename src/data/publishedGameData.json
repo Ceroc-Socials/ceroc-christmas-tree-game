@@ -47,6 +47,21 @@
       "id": "tree-6767-n0z-9",
       "label": "Tree 9",
       "photoUrl": "uploads/tree-tree-9-ba7b9be3.jpg"
+    },
+    {
+      "id": "tree-3127-cd0-10",
+      "label": "Tree 10",
+      "photoUrl": "uploads/tree-tree-10-508d67d7.jpg"
+    },
+    {
+      "id": "tree-9381-jxc-11",
+      "label": "Tree 11",
+      "photoUrl": "uploads/tree-tree-11-b4b8f24d.jpg"
+    },
+    {
+      "id": "tree-1253-s5o-12",
+      "label": "Tree 12",
+      "photoUrl": "uploads/tree-tree-12-d86a20c5.jpg"
     }
   ],
   "teachers": [
@@ -112,6 +127,26 @@
       "photoUrl": "uploads/teacher-teacher-9-a0785155.jpg",
       "assignedTreeId": "tree-6767-n0z-9",
       "funFact": "Pure showhome glamour: frosted champagne sprays, oversized dark velvet poinsettias, teal baubles, and a matching illuminated garland framing the ceiling above."
+    },
+    {
+      "id": "teacher-3127-cd0-10",
+      "name": "Laura",
+      "photoUrl": "uploads/teacher-laura-13924b46.jpg",
+      "assignedTreeId": "tree-3127-cd0-10",
+      "funFact": "Jewel-toned peacock blues, teals, and emerald baubles paired with warm micro-lights, a clip-on blue peacock, and a woven wicker basket base."
+    },
+    {
+      "id": "teacher-9381-jxc-11",
+      "name": "Nic",
+      "photoUrl": "uploads/teacher-nic-0a84ac75.jpg",
+      "assignedTreeId": "tree-9381-jxc-11",
+      "funFact": "Wrapped top to toe in warm copper and bronze tinsel with matching metallic baubles, soft white lights, and a crisp silver star on top."
+    },
+    {
+      "id": "teacher-1253-s5o-12",
+      "name": "Teacher 12",
+      "photoUrl": "uploads/teacher-teacher-12-f01ac5e6.jpg",
+      "assignedTreeId": "tree-1253-s5o-12"
     }
   ]
 }
