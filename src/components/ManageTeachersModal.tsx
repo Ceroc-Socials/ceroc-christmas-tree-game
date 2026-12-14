@@ -1,4 +1,6 @@
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -13,7 +15,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   assignTreeWithSwap,
   parseRosterImport,
@@ -22,34 +24,52 @@ import {
 } from '../game/matchLogic';
 import {
   BUNDLED_IMAGES_BY_FILENAME,
-  createDefaultRoster,
-  DEFAULT_BADGE_LOGO_URL,
+  createDefaultMultiRoundConfig,
 } from '../game/sampleRoster';
-import { RosterConfig, TeacherEntry, TreeEntry } from '../game/types';
 import {
+  GameEditionId,
+  MultiRoundGameConfig,
+  RosterConfig,
+  TeacherEntry,
+  TreeEntry,
+} from '../game/types';
+import {
+  DEFAULT_BADGE_LOGO_URL,
   normalizeAssetPath,
   sanitizePlainText,
   validateCustomImageUrl,
 } from '../utils/assetPaths';
+import { formatEditionDisplayLabel } from '../utils/shareScore';
 import {
-  GITHUB_ACTIONS_URL,
-  publishRosterToGitHub,
+  applyBulkCluesToTeachers,
+  applySmartMixedBatchToRoster,
+  countStarterPlaceholderPairs,
+  createPairEntry,
+  removeStarterPlaceholdersFromRoster,
+  type StagedBulkItem,
+} from '../utils/bulkRosterImport';
+import {
+  detectGitHubRepoTarget,
+  publishMultiRoundToGitHub,
+  type PublishProgressUpdate,
   type PublishResult,
 } from '../utils/githubPublish';
 import {
   DEFAULT_JPEG_QUALITY,
-  DEFAULT_MAX_IMAGE_DIMENSION,
   estimateDataUrlBytes,
-  readImageFileAsDataUrl,
-} from '../utils/imageUpload';
+  processImageFile,
+} from '../utils/imageProcessor';
 import { generateOgBannerDataUrl } from '../utils/ogBannerGenerator';
+import { BulkCluesModal } from './BulkCluesModal';
+import { BulkPhotoUploader } from './BulkPhotoUploader';
 import { ResilientImage } from './ResilientImage';
 
 interface ManageTeachersModalProps {
   isOpen: boolean;
-  roster: RosterConfig;
+  gameConfig: MultiRoundGameConfig;
+  initialEdition?: GameEditionId;
   onClose: () => void;
-  onSave: (nextRoster: RosterConfig) => void;
+  onSave: (nextConfig: MultiRoundGameConfig) => void;
   onLockHost: () => void;
 }
 
@@ -66,51 +86,106 @@ function formatImageSizeLabel(url: string): string | null {
   return `Compressed photo ready (${kb} KB)`;
 }
 
+function cloneRoster(r: RosterConfig): RosterConfig {
+  return {
+    teachers: r.teachers.map((t) => ({ ...t })),
+    trees: r.trees.map((tr) => ({ ...tr })),
+    badgeLogoUrl: r.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL,
+    seasonTitle: r.seasonTitle || 'Ceroc Christmas Party Game',
+  };
+}
+
 export function ManageTeachersModal({
   isOpen,
-  roster,
+  gameConfig,
+  initialEdition = 'round2',
   onClose,
   onSave,
   onLockHost,
 }: ManageTeachersModalProps) {
+  const [editingEdition, setEditingEdition] = useState<GameEditionId>(initialEdition);
+  const [defaultRound, setDefaultRound] = useState<GameEditionId>('round2');
   const [activeTab, setActiveTab] = useState<ModalTab>('teachers');
-  const [teachers, setTeachers] = useState<TeacherEntry[]>([]);
-  const [trees, setTrees] = useState<TreeEntry[]>([]);
+
+  const [roundDrafts, setRoundDrafts] = useState<Record<GameEditionId, RosterConfig>>(() => ({
+    round1: cloneRoster(gameConfig.rounds.round1),
+    round2: cloneRoster(gameConfig.rounds.round2),
+  }));
   const [badgeLogoUrl, setBadgeLogoUrl] = useState(DEFAULT_BADGE_LOGO_URL);
   const [seasonTitle, setSeasonTitle] = useState('Ceroc Christmas Party Game');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  // Bulk upload staging & smart placeholder state scoped per edition
+  const [stagedByEdition, setStagedByEdition] = useState<
+    Record<GameEditionId, { portraits: StagedBulkItem[]; trees: StagedBulkItem[] }>
+  >({
+    round1: { portraits: [], trees: [] },
+    round2: { portraits: [], trees: [] },
+  });
+  const [quickPairedIdsByEdition, setQuickPairedIdsByEdition] = useState<
+    Record<GameEditionId, string[]>
+  >({
+    round1: [],
+    round2: [],
+  });
+  const [replacePlaceholdersByEdition, setReplacePlaceholdersByEdition] = useState<
+    Record<GameEditionId, boolean>
+  >(() => ({
+    round1: countStarterPlaceholderPairs(gameConfig.rounds.round1) > 0,
+    round2: countStarterPlaceholderPairs(gameConfig.rounds.round2) > 0,
+  }));
+  const [updateExistingByName, setUpdateExistingByName] = useState(true);
+  const [isBulkCluesOpen, setIsBulkCluesOpen] = useState(false);
+  const [includeOgPreview, setIncludeOgPreview] = useState(true);
+
   // Ephemeral GitHub Fine-Grained PAT held strictly in component memory (never stored or logged)
   const [githubToken, setGithubToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const [publishProgress, setPublishProgress] = useState<string | null>(null);
+  const [publishProgressState, setPublishProgressState] =
+    useState<PublishProgressUpdate | null>(null);
   const [publishResult, setPublishResult] = useState<PublishResult | null>(null);
 
+  const repoTarget = useMemo(() => detectGitHubRepoTarget(), []);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      setTeachers(roster.teachers.map((t) => ({ ...t })));
-      setTrees(roster.trees.map((tr) => ({ ...tr })));
-      setBadgeLogoUrl(roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
-      setSeasonTitle(roster.seasonTitle || 'Ceroc Christmas Party Game');
+      const r1 = cloneRoster(gameConfig.rounds.round1);
+      const r2 = cloneRoster(gameConfig.rounds.round2);
+      setRoundDrafts({ round1: r1, round2: r2 });
+      setDefaultRound(gameConfig.defaultRound === 'round1' ? 'round1' : 'round2');
+      setEditingEdition(initialEdition);
+      setBadgeLogoUrl(gameConfig.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
+      setSeasonTitle(gameConfig.seasonTitle || 'Ceroc Christmas Party Game');
+      setStagedByEdition({
+        round1: { portraits: [], trees: [] },
+        round2: { portraits: [], trees: [] },
+      });
+      setQuickPairedIdsByEdition({ round1: [], round2: [] });
+      setReplacePlaceholdersByEdition({
+        round1: countStarterPlaceholderPairs(r1) > 0,
+        round2: countStarterPlaceholderPairs(r2) > 0,
+      });
+      setUpdateExistingByName(true);
+      setIsBulkCluesOpen(false);
       setErrorMsg(null);
       setStatusMsg(null);
       setActiveTab('teachers');
-      setPublishProgress(null);
+      setPublishProgressState(null);
       setPublishResult(null);
     } else if (!isOpen && wasOpenRef.current) {
-      // Wipe token from temporary memory whenever modal closes
+      // Wipe token & temporary staged images from memory whenever modal closes
       setGithubToken('');
       setShowToken(false);
       setIsPublishing(false);
-      setPublishProgress(null);
+      setIsBulkCluesOpen(false);
+      setPublishProgressState(null);
       setPublishResult(null);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, roster]);
+  }, [isOpen, gameConfig, initialEdition]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -123,22 +198,51 @@ export function ManageTeachersModal({
 
   if (!isOpen) return null;
 
+  const activeDraft = roundDrafts[editingEdition];
+  const teachers = activeDraft.teachers;
+  const trees = activeDraft.trees;
+  const editionLabel = formatEditionDisplayLabel(editingEdition);
+
+  const updateActiveRoundDraft = (updater: (prev: RosterConfig) => RosterConfig) => {
+    setRoundDrafts((prev) => ({
+      ...prev,
+      [editingEdition]: updater(prev[editingEdition]),
+    }));
+    setErrorMsg(null);
+    setPublishResult(null);
+  };
+
   const handleTeacherField = (
     teacherId: string,
     field: 'name' | 'photoUrl' | 'funFact',
     value: string,
   ) => {
-    setTeachers((prev) =>
-      prev.map((t) => (t.id === teacherId ? { ...t, [field]: value } : t)),
-    );
-    setErrorMsg(null);
-    setPublishResult(null);
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      teachers: prev.teachers.map((t) =>
+        t.id === teacherId ? { ...t, [field]: value } : t,
+      ),
+    }));
   };
 
   const handleAssignTree = (teacherId: string, newTreeId: string) => {
-    setTeachers((prev) => assignTreeWithSwap(prev, teacherId, newTreeId));
-    setErrorMsg(null);
-    setPublishResult(null);
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      teachers: assignTreeWithSwap(prev.teachers, teacherId, newTreeId),
+    }));
+  };
+
+  const handleMoveTeacherPair = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= teachers.length) return;
+    updateActiveRoundDraft((prev) => {
+      const nextTeachers = [...prev.teachers];
+      [nextTeachers[index], nextTeachers[targetIdx]] = [
+        nextTeachers[targetIdx],
+        nextTeachers[index],
+      ];
+      return { ...prev, teachers: nextTeachers };
+    });
   };
 
   const handleTeacherPhotoUpload = async (
@@ -149,13 +253,15 @@ export function ManageTeachersModal({
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, {
-        maxDimension: DEFAULT_MAX_IMAGE_DIMENSION,
+      const processed = await processImageFile(file, {
+        role: 'portrait',
         quality: DEFAULT_JPEG_QUALITY,
       });
-      handleTeacherField(teacherId, 'photoUrl', dataUrl);
-      const kb = Math.max(1, Math.round(estimateDataUrlBytes(dataUrl) / 1024));
-      setStatusMsg(`Teacher portrait resized & compressed (${kb} KB).`);
+      handleTeacherField(teacherId, 'photoUrl', processed.dataUrl);
+      const kb = Math.max(1, Math.round(processed.bytes / 1024));
+      setStatusMsg(
+        `${editionLabel}: teacher portrait resized (${processed.width}×${processed.height}, EXIF stripped, ${kb} KB).`,
+      );
     } catch {
       setErrorMsg('Could not process that teacher photo. Try a .jpg, .png, or .webp image.');
     }
@@ -166,11 +272,12 @@ export function ManageTeachersModal({
     field: 'label' | 'photoUrl',
     value: string,
   ) => {
-    setTrees((prev) =>
-      prev.map((tr) => (tr.id === treeId ? { ...tr, [field]: value } : tr)),
-    );
-    setErrorMsg(null);
-    setPublishResult(null);
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      trees: prev.trees.map((tr) =>
+        tr.id === treeId ? { ...tr, [field]: value } : tr,
+      ),
+    }));
   };
 
   const handleTreePhotoUpload = async (
@@ -181,13 +288,15 @@ export function ManageTeachersModal({
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, {
-        maxDimension: DEFAULT_MAX_IMAGE_DIMENSION,
+      const processed = await processImageFile(file, {
+        role: 'tree',
         quality: DEFAULT_JPEG_QUALITY,
       });
-      handleTreeField(treeId, 'photoUrl', dataUrl);
-      const kb = Math.max(1, Math.round(estimateDataUrlBytes(dataUrl) / 1024));
-      setStatusMsg(`Christmas tree photo resized & compressed (${kb} KB).`);
+      handleTreeField(treeId, 'photoUrl', processed.dataUrl);
+      const kb = Math.max(1, Math.round(processed.bytes / 1024));
+      setStatusMsg(
+        `${editionLabel}: Christmas tree photo resized (${processed.width}×${processed.height}, EXIF stripped, ${kb} KB).`,
+      );
     } catch {
       setErrorMsg('Could not process that tree photo. Try a .jpg, .png, or .webp image.');
     }
@@ -198,74 +307,291 @@ export function ManageTeachersModal({
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, {
-        maxDimension: 400,
+      const processed = await processImageFile(file, {
+        role: 'logo',
         preserveTransparency: true,
       });
-      setBadgeLogoUrl(dataUrl);
+      setBadgeLogoUrl(processed.dataUrl);
       setPublishResult(null);
     } catch {
       setErrorMsg('Could not load that logo image.');
     }
   };
 
-  const handleAddTeacherPair = () => {
-    const suffix = `${Date.now().toString().slice(-4)}-${Math.random().toString(36).slice(2, 5)}`;
-    const nextNumber = trees.length + 1;
-    const newTreeId = `tree-${suffix}-${nextNumber}`;
-    const newTeacherId = `teacher-${suffix}-${nextNumber}`;
+  const placeholderCount = countStarterPlaceholderPairs(activeDraft);
+  const replacePlaceholders =
+    placeholderCount > 0 && replacePlaceholdersByEdition[editingEdition];
+  const currentStaged = stagedByEdition[editingEdition];
+  const quickPairedIdsSet = new Set(quickPairedIdsByEdition[editingEdition]);
+  const quickPairedTeachers = teachers
+    .filter((t) => quickPairedIdsSet.has(t.id))
+    .map((teacher) => ({
+      teacher,
+      tree: trees.find((tr) => tr.id === teacher.assignedTreeId),
+    }));
 
-    setTrees((prev) => [
+  const handleRemoveAllPlaceholders = () => {
+    if (placeholderCount === 0) return;
+    updateActiveRoundDraft((prev) => removeStarterPlaceholdersFromRoster(prev));
+    setStatusMsg(
+      `${editionLabel}: removed ${placeholderCount} starter placeholder ${
+        placeholderCount === 1 ? 'pair' : 'pairs'
+      }. Drop or add your real teacher & tree photos above.`,
+    );
+  };
+
+  const handleApplyMixedBatch = (items: StagedBulkItem[]) => {
+    const targetEdition = editingEdition;
+    const currentRoster = roundDrafts[targetEdition];
+    const shouldReplace =
+      countStarterPlaceholderPairs(currentRoster) > 0 &&
+      replacePlaceholdersByEdition[targetEdition];
+
+    const result = applySmartMixedBatchToRoster({
+      roster: currentRoster,
+      edition: targetEdition,
+      incomingItems: items,
+      replacePlaceholders: shouldReplace,
+      updateExistingByName,
+    });
+
+    setRoundDrafts((prev) => ({
       ...prev,
-      {
-        id: newTreeId,
-        label: `Tree ${nextNumber}`,
-        photoUrl: '',
-      },
-    ]);
-    setTeachers((prev) => [
-      ...prev,
-      {
-        id: newTeacherId,
-        name: `Teacher ${teachers.length + 1}`,
-        photoUrl: '',
-        assignedTreeId: newTreeId,
-        funFact: '',
-      },
-    ]);
+      [targetEdition]: result.nextRoster,
+    }));
+
+    if (
+      result.unmatchedPortraits.length > 0 ||
+      result.unmatchedTrees.length > 0
+    ) {
+      setStagedByEdition((prev) => ({
+        ...prev,
+        [targetEdition]: {
+          portraits: [...prev[targetEdition].portraits, ...result.unmatchedPortraits],
+          trees: [...prev[targetEdition].trees, ...result.unmatchedTrees],
+        },
+      }));
+    }
+
     setErrorMsg(null);
     setPublishResult(null);
+
+    const parts: string[] = [];
+    if (result.pairedTeachersCreated > 0) {
+      parts.push(
+        `paired ${result.pairedTeachersCreated} new ${
+          result.pairedTeachersCreated === 1 ? 'couple/teacher' : 'teachers'
+        }`,
+      );
+    }
+    if (result.updatedExistingPhotos > 0) {
+      parts.push(
+        `updated ${result.updatedExistingPhotos} existing ${
+          result.updatedExistingPhotos === 1 ? 'photo' : 'photos'
+        }`,
+      );
+    }
+    if (result.replacedPlaceholdersCount > 0) {
+      parts.push(`replaced ${result.replacedPlaceholdersCount} starter placeholders`);
+    }
+    const unmatchedCount =
+      result.unmatchedPortraits.length + result.unmatchedTrees.length;
+    if (unmatchedCount > 0) {
+      parts.push(`${unmatchedCount} sent to Unpaired Staging Tray`);
+    }
+    setStatusMsg(
+      parts.length > 0
+        ? `${editionLabel} bulk import: ${parts.join(', ')}.`
+        : `${editionLabel}: batch processed.`,
+    );
+  };
+
+  const handleAddStagedItems = (items: StagedBulkItem[]) => {
+    const targetEdition = editingEdition;
+    const portraits = items.filter((item) => item.kind === 'portrait');
+    const treePhotos = items.filter((item) => item.kind === 'tree');
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        portraits: [...prev[targetEdition].portraits, ...portraits],
+        trees: [...prev[targetEdition].trees, ...treePhotos],
+      },
+    }));
+    setErrorMsg(null);
+    setPublishResult(null);
+  };
+
+  const handleRemoveStagedItem = (kind: 'portrait' | 'tree', id: string) => {
+    const targetEdition = editingEdition;
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        portraits:
+          kind === 'portrait'
+            ? prev[targetEdition].portraits.filter((p) => p.id !== id)
+            : prev[targetEdition].portraits,
+        trees:
+          kind === 'tree'
+            ? prev[targetEdition].trees.filter((tr) => tr.id !== id)
+            : prev[targetEdition].trees,
+      },
+    }));
+  };
+
+  const handleClearStagingTray = () => {
+    const targetEdition = editingEdition;
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: { portraits: [], trees: [] },
+    }));
+  };
+
+  const handleSnapTrayPair = (portraitId: string, treeId: string): string | null => {
+    const targetEdition = editingEdition;
+    const tray = stagedByEdition[targetEdition];
+    const portraitItem = tray.portraits.find((p) => p.id === portraitId);
+    const treeItem = tray.trees.find((tr) => tr.id === treeId);
+    if (!portraitItem || !treeItem) return null;
+
+    const currentRoster = roundDrafts[targetEdition];
+    const hasPlaceholders = countStarterPlaceholderPairs(currentRoster) > 0;
+    const shouldReplace =
+      hasPlaceholders && replacePlaceholdersByEdition[targetEdition];
+
+    const baseRoster = shouldReplace
+      ? removeStarterPlaceholdersFromRoster(currentRoster)
+      : currentRoster;
+
+    const created = createPairEntry({
+      edition: targetEdition,
+      teacherName: portraitItem.suggestedName || '',
+      teacherPhotoUrl: portraitItem.dataUrl,
+      treePhotoUrl: treeItem.dataUrl,
+      treeNumber: baseRoster.trees.length + 1,
+    });
+
+    setRoundDrafts((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        ...baseRoster,
+        teachers: [...baseRoster.teachers, created.teacher],
+        trees: [...baseRoster.trees, created.tree],
+      },
+    }));
+
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        portraits: prev[targetEdition].portraits.filter((p) => p.id !== portraitId),
+        trees: prev[targetEdition].trees.filter((tr) => tr.id !== treeId),
+      },
+    }));
+
+    setQuickPairedIdsByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: [...prev[targetEdition], created.teacher.id],
+    }));
+
+    setErrorMsg(null);
+    setPublishResult(null);
+    setStatusMsg(
+      `${editionLabel}: snapped portrait + tree into a new pair row${
+        created.teacher.name ? ` (${created.teacher.name})` : ' — type the teacher name below'
+      }.`,
+    );
+
+    return created.teacher.id;
+  };
+
+  const handleApplyBulkClues = (
+    updatedTeachers: TeacherEntry[],
+    matchedCount: number,
+    unmatchedNames: string[],
+  ) => {
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      teachers: updatedTeachers,
+    }));
+    setStatusMsg(
+      `${editionLabel}: applied tree descriptions to ${matchedCount} ${
+        matchedCount === 1 ? 'teacher' : 'teachers'
+      }${
+        unmatchedNames.length > 0
+          ? ` (${unmatchedNames.length} unmatched: ${unmatchedNames.join(', ')})`
+          : ''
+      }.`,
+    );
+  };
+
+  const handleAddTeacherPair = () => {
+    const prefix = editingEdition === 'round1' ? 'r1' : 'r2';
+    const suffix = `${Date.now().toString().slice(-4)}-${Math.random().toString(36).slice(2, 5)}`;
+    const nextNumber = trees.length + 1;
+    const newTreeId = `${prefix}-tree-${suffix}-${nextNumber}`;
+    const newTeacherId = `${prefix}-teacher-${suffix}-${nextNumber}`;
+
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      trees: [
+        ...prev.trees,
+        {
+          id: newTreeId,
+          label: `Tree ${nextNumber}`,
+          photoUrl: '',
+        },
+      ],
+      teachers: [
+        ...prev.teachers,
+        {
+          id: newTeacherId,
+          name: `Teacher ${prev.teachers.length + 1}`,
+          photoUrl: '',
+          assignedTreeId: newTreeId,
+          funFact: '',
+        },
+      ],
+    }));
   };
 
   const handleRemoveTeacher = (teacherId: string) => {
     if (teachers.length <= 1) {
-      setErrorMsg('Keep at least 1 teacher and Christmas tree pair to play.');
+      setErrorMsg(`${editionLabel}: keep at least 1 teacher and Christmas tree pair to play.`);
       return;
     }
-    const target = teachers.find((t) => t.id === teacherId);
-    const nextTeachers = teachers.filter((t) => t.id !== teacherId);
-    setTeachers(nextTeachers);
-    if (target && trees.length > nextTeachers.length) {
-      const stillUsed = nextTeachers.some((t) => t.assignedTreeId === target.assignedTreeId);
-      if (!stillUsed) {
-        setTrees((prev) => prev.filter((tr) => tr.id !== target.assignedTreeId));
+    updateActiveRoundDraft((prev) => {
+      const target = prev.teachers.find((t) => t.id === teacherId);
+      const nextTeachers = prev.teachers.filter((t) => t.id !== teacherId);
+      let nextTrees = prev.trees;
+      if (target && prev.trees.length > nextTeachers.length) {
+        const stillUsed = nextTeachers.some(
+          (t) => t.assignedTreeId === target.assignedTreeId,
+        );
+        if (!stillUsed) {
+          nextTrees = prev.trees.filter((tr) => tr.id !== target.assignedTreeId);
+        }
       }
-    }
-    setErrorMsg(null);
-    setPublishResult(null);
+      return {
+        ...prev,
+        teachers: nextTeachers,
+        trees: nextTrees,
+      };
+    });
   };
 
   const handleAddTree = () => {
+    const prefix = editingEdition === 'round1' ? 'r1' : 'r2';
     const nextNumber = trees.length + 1;
-    setTrees((prev) => [
+    updateActiveRoundDraft((prev) => ({
       ...prev,
-      {
-        id: `tree-${Date.now().toString().slice(-5)}-${nextNumber}`,
-        label: `Tree ${nextNumber}`,
-        photoUrl: '',
-      },
-    ]);
-    setPublishResult(null);
+      trees: [
+        ...prev.trees,
+        {
+          id: `${prefix}-tree-${Date.now().toString().slice(-5)}-${nextNumber}`,
+          label: `Tree ${nextNumber}`,
+          photoUrl: '',
+        },
+      ],
+    }));
   };
 
   const handleRemoveTree = (treeId: string) => {
@@ -280,29 +606,38 @@ export function ManageTeachersModal({
       setErrorMsg('You need at least one Christmas tree per teacher.');
       return;
     }
-    setTrees((prev) => prev.filter((tr) => tr.id !== treeId));
-    setErrorMsg(null);
-    setPublishResult(null);
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      trees: prev.trees.filter((tr) => tr.id !== treeId),
+    }));
   };
 
-  const handleResetToDefault = () => {
-    const sample = createDefaultRoster();
-    setTeachers(sample.teachers);
-    setTrees(sample.trees);
-    setBadgeLogoUrl(sample.badgeLogoUrl);
-    setSeasonTitle(sample.seasonTitle || 'Ceroc Christmas Party Game');
+  const handleResetEditionToPublished = () => {
+    const defaults = createDefaultMultiRoundConfig();
+    const publishedRound = cloneRoster(defaults.rounds[editingEdition]);
+    setRoundDrafts((prev) => ({
+      ...prev,
+      [editingEdition]: publishedRound,
+    }));
     setErrorMsg(null);
     setPublishResult(null);
-    setStatusMsg(`Restored published Ceroc lineup (${sample.teachers.length} pairs).`);
+    setStatusMsg(
+      `Restored ${editionLabel} to published defaults (${publishedRound.teachers.length} pairs).`,
+    );
   };
 
-  const buildValidatedRoster = (): { roster?: RosterConfig; error?: string } => {
+  const validateSingleDraft = (
+    draft: RosterConfig,
+    label: string,
+    cleanBadgeUrl: string,
+    cleanSeasonTitle: string,
+  ): { roster?: RosterConfig; error?: string } => {
     const cleanedTeachers: TeacherEntry[] = [];
-    for (const t of teachers) {
+    for (const t of draft.teachers) {
       const urlCheck = validateCustomImageUrl(t.photoUrl);
       if (!urlCheck.valid) {
         return {
-          error: `${sanitizePlainText(t.name) || 'Teacher'}: ${urlCheck.error}`,
+          error: `${label} (${sanitizePlainText(t.name) || 'Teacher'}): ${urlCheck.error}`,
         };
       }
       cleanedTeachers.push({
@@ -314,11 +649,11 @@ export function ManageTeachersModal({
     }
 
     const cleanedTrees: TreeEntry[] = [];
-    for (const tr of trees) {
+    for (const tr of draft.trees) {
       const urlCheck = validateCustomImageUrl(tr.photoUrl);
       if (!urlCheck.valid) {
         return {
-          error: `${sanitizePlainText(tr.label) || 'Tree'}: ${urlCheck.error}`,
+          error: `${label} (${sanitizePlainText(tr.label) || 'Tree'}): ${urlCheck.error}`,
         };
       }
       cleanedTrees.push({
@@ -328,48 +663,95 @@ export function ManageTeachersModal({
       });
     }
 
-    const badgeCheck = validateCustomImageUrl(badgeLogoUrl);
-    if (!badgeCheck.valid) {
-      return { error: `Header logo: ${badgeCheck.error}` };
-    }
-
     const check = validateRoster(cleanedTeachers, cleanedTrees);
     if (!check.valid) {
-      return { error: check.errors[0] };
+      return { error: `${label}: ${check.errors[0]}` };
     }
 
     return {
       roster: {
         teachers: cleanedTeachers,
         trees: cleanedTrees,
-        badgeLogoUrl:
-          normalizeAssetPath(badgeCheck.sanitized, BUNDLED_IMAGES_BY_FILENAME) ||
-          DEFAULT_BADGE_LOGO_URL,
-        seasonTitle: sanitizePlainText(seasonTitle) || 'Ceroc Christmas Party Game',
+        badgeLogoUrl: cleanBadgeUrl,
+        seasonTitle: cleanSeasonTitle,
+      },
+    };
+  };
+
+  const buildValidatedConfig = (): { config?: MultiRoundGameConfig; error?: string } => {
+    const badgeCheck = validateCustomImageUrl(badgeLogoUrl);
+    if (!badgeCheck.valid) {
+      return { error: `Header logo: ${badgeCheck.error}` };
+    }
+
+    const cleanBadgeUrl =
+      normalizeAssetPath(badgeCheck.sanitized, BUNDLED_IMAGES_BY_FILENAME) ||
+      DEFAULT_BADGE_LOGO_URL;
+    const cleanSeasonTitle =
+      sanitizePlainText(seasonTitle) || 'Ceroc Christmas Party Game';
+
+    const r2Result = validateSingleDraft(
+      roundDrafts.round2,
+      'Round 2',
+      cleanBadgeUrl,
+      cleanSeasonTitle,
+    );
+    if (!r2Result.roster) {
+      return { error: r2Result.error || 'Could not validate Round 2.' };
+    }
+
+    const r1Result = validateSingleDraft(
+      roundDrafts.round1,
+      'Round 1',
+      cleanBadgeUrl,
+      cleanSeasonTitle,
+    );
+    if (!r1Result.roster) {
+      return { error: r1Result.error || 'Could not validate Round 1.' };
+    }
+
+    return {
+      config: {
+        defaultRound,
+        badgeLogoUrl: cleanBadgeUrl,
+        seasonTitle: cleanSeasonTitle,
+        rounds: {
+          round1: r1Result.roster,
+          round2: r2Result.roster,
+        },
       },
     };
   };
 
   const handleExportRosterJson = () => {
-    const result = buildValidatedRoster();
-    if (!result.roster) {
-      setErrorMsg(result.error || 'Could not validate roster.');
+    const badgeCheck = validateCustomImageUrl(badgeLogoUrl);
+    if (!badgeCheck.valid) {
+      setErrorMsg(`Header logo: ${badgeCheck.error}`);
+      return;
+    }
+    const cleanBadge =
+      normalizeAssetPath(badgeCheck.sanitized, BUNDLED_IMAGES_BY_FILENAME) ||
+      DEFAULT_BADGE_LOGO_URL;
+    const cleanTitle = sanitizePlainText(seasonTitle) || 'Ceroc Christmas Party Game';
+
+    const single = validateSingleDraft(activeDraft, editionLabel, cleanBadge, cleanTitle);
+    if (!single.roster) {
+      setErrorMsg(single.error || 'Could not validate lineup.');
       return;
     }
 
-    const payload = serializeRosterExport(result.roster);
-
+    const payload = serializeRosterExport(single.roster);
     const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'ceroc-christmas-trees-roster.json';
+    a.download = `ceroc-christmas-trees-${editingEdition}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     setErrorMsg(null);
-    setStatusMsg('Exported roster JSON file for future seasons.');
+    setStatusMsg(`Exported ${editionLabel} roster JSON backup.`);
   };
 
   const handleImportRosterJson = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -383,14 +765,17 @@ export function ManageTeachersModal({
         setErrorMsg(result.error || 'Could not import that roster file.');
         return;
       }
-      setTeachers(result.roster.teachers);
-      setTrees(result.roster.trees);
-      setBadgeLogoUrl(result.roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
-      setSeasonTitle(result.roster.seasonTitle || 'Ceroc Christmas Party Game');
+      const imported = result.roster;
+      setRoundDrafts((prev) => ({
+        ...prev,
+        [editingEdition]: imported,
+      }));
+      if (imported.badgeLogoUrl) setBadgeLogoUrl(imported.badgeLogoUrl);
+      if (imported.seasonTitle) setSeasonTitle(imported.seasonTitle);
       setErrorMsg(null);
       setPublishResult(null);
       setStatusMsg(
-        `Imported ${result.roster.teachers.length} teacher & tree pairs. Click Save & play or Publish Live to Site.`,
+        `Imported ${imported.teachers.length} pairs into ${editionLabel}. Click Save & play or Publish Live to Site.`,
       );
     } catch {
       setErrorMsg('Could not read the selected roster JSON file.');
@@ -398,20 +783,20 @@ export function ManageTeachersModal({
   };
 
   const handleSave = () => {
-    const result = buildValidatedRoster();
-    if (!result.roster) {
-      setErrorMsg(result.error || 'Could not validate roster.');
+    const result = buildValidatedConfig();
+    if (!result.config) {
+      setErrorMsg(result.error || 'Could not validate rounds.');
       return;
     }
 
-    onSave(result.roster);
+    onSave(result.config);
     onClose();
   };
 
   const handlePublishLive = async () => {
-    const validated = buildValidatedRoster();
-    if (!validated.roster) {
-      setErrorMsg(validated.error || 'Could not validate roster.');
+    const validated = buildValidatedConfig();
+    if (!validated.config) {
+      setErrorMsg(validated.error || 'Could not validate rounds.');
       return;
     }
 
@@ -419,28 +804,47 @@ export function ManageTeachersModal({
     setStatusMsg(null);
     setPublishResult(null);
     setIsPublishing(true);
-    setPublishProgress('Preparing lineup…');
+    setPublishProgressState({
+      phase: 'validating',
+      stepMessage: 'Preparing Round 2 & Round 1 lineups…',
+      completed: 0,
+      total: 1,
+      percent: 5,
+    });
 
     try {
-      setPublishProgress('Generating live 1200x630 social preview card…');
-      const ogBannerDataUrl = await generateOgBannerDataUrl(
-        validated.roster,
-        BUNDLED_IMAGES_BY_FILENAME,
-      );
+      let ogBannerDataUrl: string | undefined;
+      if (includeOgPreview) {
+        const featuredRoster = validated.config.rounds[validated.config.defaultRound];
+        setPublishProgressState({
+          phase: 'validating',
+          stepMessage: `Rendering 1200x630 social preview card from ${formatEditionDisplayLabel(
+            validated.config.defaultRound,
+          )}…`,
+          completed: 0,
+          total: 1,
+          percent: 8,
+        });
+        ogBannerDataUrl = await generateOgBannerDataUrl(
+          featuredRoster,
+          BUNDLED_IMAGES_BY_FILENAME,
+        );
+      }
 
-      const result = await publishRosterToGitHub({
-        roster: validated.roster,
+      const result = await publishMultiRoundToGitHub({
+        config: validated.config,
         token: githubToken,
         bundledImagesByFilename: BUNDLED_IMAGES_BY_FILENAME,
         ogBannerDataUrl,
-        onProgress: (msg) => setPublishProgress(msg),
+        repoTarget,
+        onProgressUpdate: (update) => setPublishProgressState(update),
       });
       setPublishResult(result);
-      setPublishProgress(null);
-      // Apply the updated lineup locally right away so the host can preview immediately
-      onSave(validated.roster);
+      setPublishProgressState(null);
+      // Apply the updated config locally right away so host can preview immediately
+      onSave(validated.config);
     } catch (err) {
-      setPublishProgress(null);
+      setPublishProgressState(null);
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -456,20 +860,21 @@ export function ManageTeachersModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="manage-teachers-title"
+      data-testid="manage-teachers-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-6"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-[#141216] border border-[rgba(255,215,160,0.2)] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+      <div className="w-full max-w-4xl max-h-[92vh] supports-[height:100dvh]:max-h-[92dvh] flex flex-col rounded-2xl bg-[#141216] border border-[rgba(255,215,160,0.2)] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
         {/* Modal Header */}
-        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10">
+        <div className="shrink-0 flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10">
           <div>
             <h2
               id="manage-teachers-title"
               className="font-display text-3xl uppercase leading-none text-white"
             >
-              Manage Teachers &amp; Photos
+              Manage Game Editions &amp; Photos
             </h2>
             <p className="text-xs sm:text-sm text-neutral-300 mt-1">
-              Edit pairs, resize photos automatically, test locally, or publish live to GitHub Pages.
+              Edit Round 2 &amp; Round 1 independently, choose the default landing tab, and publish straight to GitHub Pages.
             </p>
           </div>
           <button
@@ -483,24 +888,105 @@ export function ManageTeachersModal({
           </button>
         </div>
 
+        {/* Edition Switcher & Default Landing Selector */}
+        <div className="shrink-0 px-5 py-3 border-b border-white/10 bg-[#181318] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#FFD180]">
+              Editing:
+            </span>
+            <div className="flex items-center gap-1 p-1 bg-black/60 rounded-lg border border-white/10">
+              <button
+                type="button"
+                data-testid="admin-edit-round2-tab"
+                onClick={() => {
+                  setEditingEdition('round2');
+                  setErrorMsg(null);
+                  setStatusMsg(null);
+                }}
+                className={`px-3.5 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  editingEdition === 'round2'
+                    ? 'bg-[#D6336C] text-white'
+                    : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                Round 2 ({roundDrafts.round2.teachers.length})
+              </button>
+              <button
+                type="button"
+                data-testid="admin-edit-round1-tab"
+                onClick={() => {
+                  setEditingEdition('round1');
+                  setErrorMsg(null);
+                  setStatusMsg(null);
+                }}
+                className={`px-3.5 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  editingEdition === 'round1'
+                    ? 'bg-[#D6336C] text-white'
+                    : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                Round 1 ({roundDrafts.round1.teachers.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-neutral-300">
+              Default Landing Tab:
+            </span>
+            <div className="flex items-center gap-1 p-1 bg-black/60 rounded-lg border border-white/10">
+              <button
+                type="button"
+                data-testid="default-landing-round2-btn"
+                onClick={() => {
+                  setDefaultRound('round2');
+                  setPublishResult(null);
+                }}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  defaultRound === 'round2'
+                    ? 'bg-[#F87B03] text-black font-bold'
+                    : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                Round 2 (Default)
+              </button>
+              <button
+                type="button"
+                data-testid="default-landing-round1-btn"
+                onClick={() => {
+                  setDefaultRound('round1');
+                  setPublishResult(null);
+                }}
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  defaultRound === 'round1'
+                    ? 'bg-[#F87B03] text-black font-bold'
+                    : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                Round 1
+              </button>
+            </div>
+          </div>
+        </div>
+
         {/* Sub-navigation tabs */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-white/10 bg-[#100F13] flex-wrap">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-2.5 border-b border-white/10 bg-[#100F13] flex-wrap">
           <div className="flex items-center gap-1 p-1 bg-black/60 rounded-lg">
             <button
               type="button"
               onClick={() => setActiveTab('teachers')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'teachers'
                   ? 'bg-[#F87B03] text-black'
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              Teachers &amp; Pairs ({teachers.length})
+              {editionLabel} Pairs ({teachers.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('trees')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'trees'
                   ? 'bg-[#F87B03] text-black'
                   : 'text-neutral-300 hover:text-white'
@@ -513,18 +999,19 @@ export function ManageTeachersModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleResetToDefault}
+              onClick={handleResetEditionToPublished}
               disabled={isPublishing}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-[#FFA956] px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-[#FFA956] px-3 py-2 min-h-[38px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Reset to published
+              Reset {editionLabel}
             </button>
             <button
               type="button"
               onClick={onLockHost}
               disabled={isPublishing}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-white px-3 py-2 min-h-[40px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40"
+              data-testid="lock-host-btn"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-300 hover:text-white px-3 py-2 min-h-[38px] rounded-lg hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40"
             >
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
               Lock host view
@@ -533,7 +1020,7 @@ export function ManageTeachersModal({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 space-y-5">
           {errorMsg && (
             <div
               role="alert"
@@ -553,9 +1040,41 @@ export function ManageTeachersModal({
 
           {activeTab === 'teachers' ? (
             <>
+              <BulkPhotoUploader
+                edition={editingEdition}
+                placeholderCount={placeholderCount}
+                replacePlaceholders={replacePlaceholders}
+                onChangeReplacePlaceholders={(checked) =>
+                  setReplacePlaceholdersByEdition((prev) => ({
+                    ...prev,
+                    [editingEdition]: checked,
+                  }))
+                }
+                updateExistingByName={updateExistingByName}
+                onChangeUpdateExistingByName={setUpdateExistingByName}
+                onRemoveAllPlaceholders={handleRemoveAllPlaceholders}
+                onOpenBulkClues={() => setIsBulkCluesOpen(true)}
+                stagedPortraits={currentStaged.portraits}
+                stagedTrees={currentStaged.trees}
+                onApplyMixedBatch={handleApplyMixedBatch}
+                onAddStagedItems={handleAddStagedItems}
+                onRemoveStagedItem={handleRemoveStagedItem}
+                onClearStagingTray={handleClearStagingTray}
+                onSnapTrayPair={handleSnapTrayPair}
+                quickPairedTeachers={quickPairedTeachers}
+                onUpdateTeacherField={handleTeacherField}
+                disabled={isPublishing}
+                onStatusMessage={(msg) => {
+                  setErrorMsg(null);
+                  setStatusMsg(msg);
+                }}
+                onErrorMessage={(msg) => setErrorMsg(msg)}
+              />
+
               <div className="flex items-center justify-between gap-4 flex-wrap">
                 <p className="text-xs sm:text-sm text-neutral-300">
-                  Supports 3 to 15+ pairs. Uploaded photos auto-resize to max 800px (&lt; 90 KB JPEG).
+                  Editing <strong className="text-white">{editionLabel}</strong> ({teachers.length}{' '}
+                  {teachers.length === 1 ? 'pair' : 'pairs'}). Portraits auto-resize to max 900px, trees to 1200px, and all EXIF/GPS metadata is stripped cleanly.
                 </p>
                 <button
                   type="button"
@@ -565,10 +1084,23 @@ export function ManageTeachersModal({
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-lg bg-[#D6336C] hover:bg-[#b82759] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" aria-hidden="true" />
-                  Add pair
+                  Add {editionLabel} pair
                 </button>
               </div>
 
+              {teachers.length === 0 ? (
+                <div
+                  data-testid="empty-pairs-notice"
+                  className="rounded-xl bg-[#1A181D] border border-dashed border-white/15 p-6 text-center space-y-2"
+                >
+                  <p className="text-sm font-semibold text-white">
+                    No pairs in {editionLabel} yet
+                  </p>
+                  <p className="text-xs text-neutral-300">
+                    Drop your real photos in the Bulk Upload workspace above or click &ldquo;Add {editionLabel} pair&rdquo; to build this lineup.
+                  </p>
+                </div>
+              ) : (
               <div className="space-y-4">
                 {teachers.map((teacher, index) => {
                   const assignedTree = trees.find((tr) => tr.id === teacher.assignedTreeId);
@@ -583,7 +1115,7 @@ export function ManageTeachersModal({
                       data-testid={`manage-pair-${index}`}
                       className="rounded-xl bg-[#1A181D] border border-[rgba(255,215,160,0.12)] p-4 grid grid-cols-1 md:grid-cols-[96px_1fr_96px] gap-4 items-start"
                     >
-                      {/* Teacher & Tree Previews (both visible on mobile; split left/right on desktop) */}
+                      {/* Teacher & Tree Previews */}
                       <div className="flex items-center justify-center gap-3 md:contents">
                         <div className="w-24 h-28 rounded-lg overflow-hidden bg-black border border-white/10 shrink-0">
                           <ResilientImage
@@ -607,6 +1139,32 @@ export function ManageTeachersModal({
 
                       {/* Inputs */}
                       <div className="space-y-3 min-w-0">
+                        <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/5">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#FFD180]">
+                            {editionLabel} · Pair #{index + 1}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleMoveTeacherPair(index, -1)}
+                              disabled={index === 0 || isPublishing}
+                              aria-label={`Move ${teacher.name || 'pair'} up`}
+                              className="h-7 w-7 flex items-center justify-center rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveTeacherPair(index, 1)}
+                              disabled={index === teachers.length - 1 || isPublishing}
+                              aria-label={`Move ${teacher.name || 'pair'} down`}
+                              className="h-7 w-7 flex items-center justify-center rounded bg-white/5 hover:bg-white/15 text-neutral-300 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label
@@ -622,7 +1180,7 @@ export function ManageTeachersModal({
                               onChange={(e) =>
                                 handleTeacherField(teacher.id, 'name', e.target.value)
                               }
-                              placeholder="e.g. Sophie Bennett"
+                              placeholder="e.g. Jon & Immy"
                               className="w-full h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-sm text-white focus:outline-none focus:border-[#F87B03]"
                             />
                           </div>
@@ -796,18 +1354,19 @@ export function ManageTeachersModal({
                   );
                 })}
               </div>
+              )}
             </>
           ) : (
             <div className="space-y-6">
-              {/* Season & Backup Tools (Host Longevity) */}
+              {/* Season & Backup Tools */}
               <div className="rounded-xl bg-[#1A181D] border border-white/10 p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display text-2xl uppercase text-white">
-                      Season Backup &amp; Event Label
+                      {editionLabel} Backup &amp; Event Label
                     </h3>
                     <p className="text-xs text-neutral-300 mt-0.5">
-                      Save your lineup as a JSON file to reload in future Christmas seasons.
+                      Export or import {editionLabel} as JSON, or update the shared footer label.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -817,11 +1376,11 @@ export function ManageTeachersModal({
                       className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5 text-[#FFA956]" aria-hidden="true" />
-                      Export JSON
+                      Export {editionLabel}
                     </button>
                     <label className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer transition-colors whitespace-nowrap">
                       <Upload className="w-3.5 h-3.5 text-[#FFA956]" aria-hidden="true" />
-                      Import JSON
+                      Import into {editionLabel}
                       <input
                         type="file"
                         accept=".json,application/json"
@@ -836,14 +1395,14 @@ export function ManageTeachersModal({
                     htmlFor="season-title-input"
                     className="block text-xs font-semibold text-neutral-300 mb-1"
                   >
-                    Footer event label
+                    Footer event label (shared across rounds)
                   </label>
                   <input
                     id="season-title-input"
                     type="text"
                     value={seasonTitle}
                     onChange={(e) => setSeasonTitle(e.target.value)}
-                    placeholder="e.g. Ceroc Christmas Party 2026"
+                    placeholder="e.g. Ceroc Christmas Party Game"
                     className="w-full h-10 px-3 rounded-lg bg-[#0E0E12] border border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#F87B03]"
                   />
                 </div>
@@ -911,7 +1470,7 @@ export function ManageTeachersModal({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-4">
                   <h3 className="font-display text-2xl uppercase text-white">
-                    Christmas Tree Photos
+                    {editionLabel} Christmas Tree Photos
                   </h3>
                   <button
                     type="button"
@@ -1012,7 +1571,7 @@ export function ManageTeachersModal({
             </div>
           )}
 
-          {/* Publish Live to Everyone (Atomic GitHub Commit) */}
+          {/* Publish Live to Everyone (Atomic GitHub Commit preserving BOTH Round 1 & Round 2) */}
           <section
             aria-labelledby="publish-live-heading"
             data-testid="publish-live-section"
@@ -1028,10 +1587,13 @@ export function ManageTeachersModal({
                   Publish Live to Everyone
                 </h3>
                 <p className="text-xs text-neutral-300 mt-1 leading-relaxed">
-                  Saves all {teachers.length} teacher &amp; tree pairs and compressed photos directly
-                  to <span className="text-[#FFD180]">Ceroc-Socials/ceroc-christmas-tree-game</span>{' '}
-                  (<code className="text-neutral-200">main</code>) in one atomic commit. GitHub Pages
-                  updates live for every player in ~1–2 minutes.
+                  Saves BOTH <strong className="text-white">Round 2 ({roundDrafts.round2.teachers.length} pairs)</strong> and{' '}
+                  <strong className="text-white">Round 1 ({roundDrafts.round1.teachers.length} pairs)</strong>{' '}
+                  (default landing: <span className="text-[#FFA956]">{formatEditionDisplayLabel(defaultRound)}</span>) to{' '}
+                  <span data-testid="publish-repo-target" className="text-[#FFD180] font-semibold">
+                    {repoTarget.fullName}
+                  </span>{' '}
+                  (<code className="text-neutral-200">{repoTarget.branch}</code>) in one atomic commit.
                 </p>
               </div>
             </div>
@@ -1096,13 +1658,49 @@ export function ManageTeachersModal({
               </button>
             </div>
 
-            {publishProgress && (
+            <label className="inline-flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeOgPreview}
+                onChange={(e) => setIncludeOgPreview(e.target.checked)}
+                disabled={isPublishing}
+                className="w-3.5 h-3.5 accent-[#F87B03] rounded cursor-pointer"
+              />
+              <span>
+                Also update 1200x630 social link preview banner (
+                <code className="text-[#FFD180]">og:image</code>) from{' '}
+                {formatEditionDisplayLabel(defaultRound)}
+              </span>
+            </label>
+
+            {publishProgressState && (
               <div
                 role="status"
-                className="flex items-center gap-2 text-xs font-medium text-[#FFD180] bg-black/40 border border-[#F87B03]/30 rounded-lg px-3 py-2"
+                data-testid="publish-progress-panel"
+                className="rounded-lg bg-black/50 border border-[#F87B03]/45 p-3 space-y-2"
               >
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                <span>{publishProgress}</span>
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#FFD180]">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#F87B03]" aria-hidden="true" />
+                    <span>{publishProgressState.stepMessage}</span>
+                  </span>
+                  <span className="tabular-nums text-[#FFA956]">
+                    {publishProgressState.percent}%
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={publishProgressState.percent}
+                  aria-label={publishProgressState.stepMessage}
+                  className="w-full h-2 rounded-full bg-white/10 overflow-hidden"
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#D6336C] via-[#F87B03] to-[#FFD180] transition-all duration-200"
+                    style={{ width: `${publishProgressState.percent}%` }}
+                  />
+                </div>
               </div>
             )}
 
@@ -1115,20 +1713,21 @@ export function ManageTeachersModal({
                 <div className="flex items-center gap-2 font-semibold text-emerald-300">
                   <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>
-                    Committed {publishResult.pairCount} pairs
+                    Committed Round 2 ({publishResult.round2Count ?? 0} pairs) &amp; Round 1 (
+                    {publishResult.round1Count ?? 0} pairs)
                     {publishResult.uploadedFilesCount > 0
-                      ? ` and ${publishResult.uploadedFilesCount} compressed photo${
+                      ? ` + ${publishResult.uploadedFilesCount} compressed photo${
                           publishResult.uploadedFilesCount === 1 ? '' : 's'
                         }`
                       : ''}{' '}
-                    to main!
+                    to {publishResult.repoFullName}!
                   </span>
                 </div>
                 <p className="text-emerald-100/90">
                   {publishResult.ogImageUpdated
-                    ? 'Updated the live 1200x630 social share preview banner & index.html. '
+                    ? `Updated the live 1200x630 social share preview banner & index.html (${repoTarget.publicBaseUrl}). `
                     : ''}
-                  GitHub Pages is rebuilding automatically and will be live for all players in 1–2 minutes.
+                  GitHub Pages is rebuilding automatically and will be live in 1–2 minutes.
                 </p>
                 <div className="flex flex-wrap items-center gap-4 pt-1">
                   <a
@@ -1141,7 +1740,7 @@ export function ManageTeachersModal({
                     <ExternalLink className="w-3 h-3" aria-hidden="true" />
                   </a>
                   <a
-                    href={GITHUB_ACTIONS_URL}
+                    href={publishResult.actionsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 font-semibold text-[#FFA956] hover:underline"
@@ -1156,9 +1755,9 @@ export function ManageTeachersModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-white/10 bg-[#100F13] flex-wrap">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-t border-white/10 bg-[#100F13] flex-wrap">
           <span className="text-xs text-neutral-400">
-            &ldquo;Save &amp; play&rdquo; previews in this tab only; &ldquo;Publish Live to Site&rdquo; updates everyone.
+            &ldquo;Save &amp; play&rdquo; previews both rounds in this tab; &ldquo;Publish Live to Site&rdquo; updates everyone.
           </span>
           <div className="flex items-center gap-3 ml-auto">
             <button
@@ -1180,6 +1779,14 @@ export function ManageTeachersModal({
           </div>
         </div>
       </div>
+
+      <BulkCluesModal
+        isOpen={isBulkCluesOpen}
+        edition={editingEdition}
+        teachers={teachers}
+        onClose={() => setIsBulkCluesOpen(false)}
+        onApplyClues={handleApplyBulkClues}
+      />
     </div>
   );
 }
